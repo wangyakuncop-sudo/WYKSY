@@ -6,7 +6,7 @@ if %errorlevel% neq 0 (
     powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '%~f0' -Verb RunAs -WindowStyle Hidden"
     exit /b
 )
-set "BUILD=E:\MoIME\build"
+set "BUILD=E:\WYKSY\build"
 set "OUT=mo_ime_v1"
 set "DLL=%BUILD%\%OUT%.dll"
 set "REG=%BUILD%\mo_reg.exe"

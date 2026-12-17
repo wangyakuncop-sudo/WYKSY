@@ -19,7 +19,7 @@ if exist "%USERPROFILE%\.dotnet\sdk" (
 set DOTNET_CLI_TELEMETRY_OPTOUT=1
 set DOTNET_NOLOGO=1
 
-"%DOTNET_EXE%" publish "%~dp0src\YY.App\YY.App.csproj" ^
+"%DOTNET_EXE%" publish "%~dp0src\voice\YY.App\YY.App.csproj" ^
     -c Release ^
     -r win-x64 ^
     -p:Platform=x64 ^
