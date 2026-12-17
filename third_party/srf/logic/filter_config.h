@@ -1,0 +1,58 @@
+// AI 重排过滤器的配置（方案的 llm_rerank 节点），各键的含义见 rerank_filter.cpp 开头。
+#pragma once
+#include <optional>
+#include <string>
+
+#include "logic/ai_backend.h"
+#include "logic/host.h"
+#include "logic/rank_unified.h"
+
+namespace suzu::logic {
+
+struct FilterConfig {
+    std::string code_pattern = "[a-z]{2,}";
+    int max_candidates = 10;
+    int sentence_max_candidates = 16;
+    double freq_beta = 1.5;
+    double pair_gamma = 1.5;
+    double corr_gamma = 3.0;
+    int scan_limit = 80;
+    double fuzzy_penalty = 3.0;
+    bool stage2 = true;
+    int stage2_context_chars = 8;
+    int stage2_min_rest = 4;
+    bool generate = true;
+    int gen_k = 10;
+    std::optional<int> lattice_beam;   // 空 = 按平台默认：桌面 2、Android 1；0 = 关闭
+    int lattice_min_chars = 6;
+    int lattice_homophones = 7;
+    int lattice_budget_ms = 80;
+    bool lattice_async = false;     // 显式开启整句词图异步补刷（默认关）
+    bool mixed = true;
+    int mixed_budget_ms = 120;
+    bool mixed_async = false;       // 显式开启中英混输异步补刷（默认关）
+    double mixed_margin = 0;
+    MixedOptions mixed_opts;
+    bool mixed_lower = true;
+    bool mixed_ambiguous = false;   // 高歧义英文识别（设置项，默认关）：wozaixiebug 这类能整串切成全拼的输入也走小写混输
+    double mixed_lower_show = 1;
+    double mixed_lower_first = 8;
+    bool mixed_lower_base = true;   // 小写混输的基线取 max(词图纯中文分, 中文首选的模型分)
+    bool mixed_debug = false;
+    int lattice_abbrev = 0;
+    int long_sentence_chars = 6;
+    int long_sentence_keep = 2;
+    std::string badge = "◇";
+    bool badge_dim = true;
+    std::string badge2 = "◈";
+    bool debug_latency = false;
+    std::optional<std::string> dict;   // translator/dictionary
+    UnifiedParams uni;
+
+    // 回放数据里记下的旧融合参数（rp.cfg），统一排序不再使用
+    double gate_margin = 0, gate_margin_short = 0, expected_length_weight = 0;
+
+    static FilterConfig load(const ConfigReader & sc);
+};
+
+}  // namespace suzu::logic

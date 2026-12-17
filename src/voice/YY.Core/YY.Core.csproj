@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 纯逻辑层：零 WPF / 零 Win32 / 零第三方包。
+       放语音协议、ASR 会话、文本拼接、语音门、WAV、设置与密钥、日志。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>YY.Core</RootNamespace>
+    <AssemblyName>YY.Core</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="YY.Core.Tests" />
+  </ItemGroup>
+
+</Project>

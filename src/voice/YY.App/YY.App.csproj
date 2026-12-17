@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WPF 宿主：托盘常驻 + 全局热键 + 语音转文字 + 注入焦点输入框。
+       这是唯一引用 WPF 的项目。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>YY.App</RootNamespace>
+    <AssemblyName>YY</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- exe 图标 = 托盘图标（YY.Interop.TrayIcon 从 exe 资源里取 32512）。 -->
+    <ApplicationIcon>Assets/yy.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <AssemblyTitle>YY</AssemblyTitle>
+    <Description>语音转文字 · 桌面版</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YY.Core\YY.Core.csproj" />
+    <ProjectReference Include="..\YY.Interop\YY.Interop.csproj" />
+    <ProjectReference Include="..\YY.Speech.Local\YY.Speech.Local.csproj" />
+  </ItemGroup>
+
+</Project>

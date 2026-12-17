@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 无界面自检命令行（可执行名 yy）：真机验证 采集 / VAD / 识别 / 注入 四段。
+       只引用 Core / Interop / Speech.Local；保留 UseWPF 是因为 UIA 体检要用 System.Windows.Automation。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>YY.Cli</RootNamespace>
+    <AssemblyName>yy</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YY.Core\YY.Core.csproj" />
+    <ProjectReference Include="..\YY.Interop\YY.Interop.csproj" />
+    <ProjectReference Include="..\YY.Speech.Local\YY.Speech.Local.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <Using Include="System.Text" />
+    <Using Include="System.Diagnostics" />
+  </ItemGroup>
+
+</Project>

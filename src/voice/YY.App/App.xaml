@@ -1,0 +1,9 @@
+<Application x:Class="YY.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <!-- 极简形态：没有主窗口、没有主题字典。托盘常驻，退出只走托盘菜单。
+         识别浮层（可选，settings.json 里 SpeechOverlay=true 才创建）自带内联样式，不依赖这里的资源。 -->
+    <Application.Resources>
+    </Application.Resources>
+</Application>

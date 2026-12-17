@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 自建轻量测试运行器，而不是 xunit。
+       原因：本机安全策略拦截了 dotnet test / vstest.console，但 dotnet build 放行。
+       与其绕路（写脚本调 vstest、改策略），不如自带一个 100 行的运行器：
+       反射发现 [Test] 方法、跑断言、打印汇总、按失败数返回退出码。
+       没有框架依赖，构建完直接 dotnet run，CI 与人工都能用。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- 钉住 x64：不钉的话 `dotnet run` 不带 -p:Platform 会走 AnyCPU，
+         在 bin\Release\net10.0 另建一份产物，与 bin\x64\Release\net10.0 并存。 -->
+    <Platform>x64</Platform>
+    <RootNamespace>YY.Core.Tests</RootNamespace>
+    <AssemblyName>YY.Core.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\voice\YY.Core\YY.Core.csproj" />
+  </ItemGroup>
+
+</Project>

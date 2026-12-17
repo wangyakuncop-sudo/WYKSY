@@ -1,0 +1,21 @@
+# 构建产物
+/build/
+**/bin/
+**/obj/
+*.obj
+*.exe
+*.pdb
+*.dll
+*.lib
+*.ilk
+*.exp
+.vs/
+
+# 测试运行产物
+test_*.mo
+test_settings.ini
+llm_errors.txt
+*.log
+
+# 词库原始数据（可从 Unicode 官网重新下载）
+/data/raw/
