@@ -4,8 +4,8 @@
 // ok=false 就直接 return orig，跑 2.7ms 一行都不改。**没有模型时
 // 业务层等于空转** —— 想要它的排序，就必须真把模型接上。
 //
-// 模型：Suzu-UER6-PG200（52.8MB，Q8_0，6 层轻量版），
-// 文件随项目放在 models/suzu/suzu.gguf + suzu.vocab.txt。
+// 模型权重：Suzu-UER6-PG200（52.8MB，Q8_0，6 层轻量版）的再分发；
+// 本项目分发的文件名为 models/yumai/yumai.gguf + yumai.vocab.txt。
 // 换 12 层高精度版（Suzu-UER12-PG100，98.2MB）只换这两个文件即可，
 // 但必须**同时**换配套词表 —— 两个模型的词表不同。
 //

@@ -90,8 +90,15 @@ target_link_libraries(mo_dict PRIVATE mo_engine)
 # ---- AI 重排：复用 SRF 的业务层（core/logic，18 个源文件，零 librime 依赖）----
 # SRF_LOGIC_DIR 指向项目内的 third_party/srf/logic；只编译业务层，不碰它的 model/runtime/engine。
 set(SRF_LOGIC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/srf/logic" CACHE PATH "SRF 业务层源码目录")
-# Suzu 重排模型目录：suzu.gguf + suzu.vocab.txt，随项目保存在 models/suzu/。
-set(MO_AI_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models/suzu" CACHE PATH "Suzu 重排模型目录")
+# Yumai 重排模型目录：yumai.gguf + yumai.vocab.txt，随项目保存在 models/yumai/。
+# 权重来自 Suzu-UER6-PG200 的再分发（见 THIRD_PARTY_NOTICES.md），本项目只重命名分发文件。
+set(MO_AI_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models/yumai" CACHE PATH "Yumai 重排模型目录")
+# v10 及更早的已有缓存仍指向 models/suzu；自动迁移，否则拉取改名提交后
+# 会静默找不到模型（CACHE 变量不会跟随这里的默认值）。
+if (MO_AI_MODEL_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/models/suzu")
+  message(STATUS "MO_AI_MODEL_DIR 从旧路径迁移到 models/yumai")
+  set(MO_AI_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models/yumai" CACHE PATH "Yumai 重排模型目录" FORCE)
+endif()
 # 不用 "${SRF_LOGIC_DIR}/.." 直接拼进 include —— 那样会留下 logic/.. 段，
 # 生成到编译命令里就是 -IE://.../logic//..，MSVC 在某些情况下
 # 解析不出预期目录，报「找不到 logic/shared.h」。取父目录两种写法都
@@ -133,7 +140,7 @@ target_include_directories(mo_ai PUBLIC src ${SRF_ROOT})
 # 把 backend 传 nullptr 试过，跑 2.7ms 一行都没改 —— RerankFilter 走到
 # score 拿回 ok=false 就直接 return orig。没有模型，业务层等于空转。
 #
-# 模型：Suzu-UER6-PG200（52.8MB，Q8_0），放在 models/suzu/suzu.gguf。
+# 模型权重：Suzu-UER6-PG200（52.8MB，Q8_0）的再分发，分发文件为 models/yumai/yumai.gguf。
 # rime_llm.dll 是给 Rime 的 Lua 模块（只导出 luaopen_rime_llm），
 # MoIME 用不上，必须自己编纯 C++ 的 Engine。
 #

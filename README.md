@@ -3,7 +3,7 @@
 Windows 中文输入法 + 全局语音输入，两者合二为一。
 **语音说的词自动进输入法的个人词库** —— 说过的词，打字更靠前。
 
-> **当前状态（2026-12-20）**：当前安装版本为 v10；输入法、语音输入、双向词库联动、
+> **当前状态（2026-12-21）**：当前安装版本为 v11；输入法、语音输入、双向词库联动、
 > 热词刷新与本地识别均已跑通。测试共 **780 项全绿**（C++ 679 + Python 10 + C# 91）。
 
 ## 先看哪里
@@ -102,7 +102,7 @@ third_party/
   srf/          AI 重排业务层（SRF core 的 model/runtime/logic 及必要构建文件，已内嵌）
   llama.cpp     Suzu 推理所用 llama.cpp 源码（保留构建所需源码与文档，无模型文件）
 models/
-  suzu/         AI 重排模型（suzu.gguf + suzu.vocab.txt）
+  yumai/        AI 重排模型（yumai.gguf + yumai.vocab.txt；权重来自 Suzu-UER6-PG200）
 data/           词库源数据（mo.mo / word.mo / *.tsv）
 tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（91 项）
 tools/          mo_cli / mo_reg / build_dict / mo_dict_sync / voice_to_dict.py / mine_usage.py 等
@@ -120,7 +120,7 @@ THIRD_PARTY_NOTICES.md   第三方组件、词库与模型来源/许可说明
 | `build.py` | 输入法一键构建：编译、DLL 新鲜度校验、测试、生成 `install_vN.bat` |
 | `build.cmd` | 调用本机 .NET SDK：`build.cmd build/run ...`（YY 与 C# 测试） |
 | `publish.cmd` | 发布 YY 到 `dist/` |
-| `install_v10.bat` | 当前版本的注册脚本；每次 `build.py` 会生成对应的 `install_vN.bat` |
+| `install_v11.bat` | 当前版本的注册脚本；每次 `build.py` 会生成对应的 `install_vN.bat` |
 | `check_lock.ps1` | 检查 DLL 是否被占用并列出持有进程：`-Dll <路径>` |
 | `reload_ime.ps1` | 列出已加载 `mo_ime*.dll` 的进程；`-RestartHosts` 重启输入法宿主 |
 | `emergency-fix.bat` | 紧急注销输入法，系统异常时先止损 |
@@ -185,7 +185,7 @@ v10 把前缀树节点的 `unordered_map` 子节点改成**按音节排序的 ve
 
 ## AI 重排（默认开启）
 
-- 模型随项目放在 `models/suzu/`（`suzu.gguf` + `suzu.vocab.txt`）；无模型时自动退回纯引擎排序。
+- 模型随项目放在 `models/yumai/`（`yumai.gguf` + `yumai.vocab.txt`，权重来自 Suzu-UER6-PG200 的再分发）；无模型时自动退回纯引擎排序。
 - 默认读取 TSF 同进程的光标上文，读不到时回退 UIA / 本次上屏历史。
 - 覆盖度安全阀：模型不能把只覆盖末音节的单字提到完整整句候选前面（`guard_top_coverage`）。
 - 想关闭：在 `%APPDATA%\MoIME\settings.ini` 写 `ai_rerank = 0`；调试可用 `MO_NO_RERANK=1` 强制关（优先级最高）。

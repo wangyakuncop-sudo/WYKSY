@@ -30,6 +30,7 @@ GPL-3.0（见根目录 LICENSE）。
 
 ## 模型文件
 
-- `models/suzu/suzu.gguf` 与 `suzu.vocab.txt`：来自 Suzu-UER6-PG200 模型发布；
-  其许可应以其模型卡/发布方说明为准。仓库中目前没有单独的模型许可文件，
-  若再分发这些模型文件，请先核实模型许可。
+- `models/yumai/yumai.gguf` 与 `yumai.vocab.txt`（原文件名 `suzu.gguf` / `suzu.vocab.txt`）：
+  来自 Suzu-UER6-PG200 模型发布。`yumai` 只是本项目的分发命名，不代表本项目训练或拥有
+  该权重；来源与许可仍归上游。其许可应以其模型卡/发布方说明为准。仓库中目前没有单独的
+  模型许可文件，若再分发这些模型文件，请先核实模型许可。

@@ -16,10 +16,10 @@
 
 namespace mo::ai {
 
-// CMake 会把项目内的 models/suzu 作为构建期路径注入。
+// CMake 会把项目内的 models/yumai 作为构建期路径注入。
 // 单独编译这个文件时回退到仓库默认位置，避免加载旧的外部 SRF 目录。
 #ifndef MO_AI_MODEL_DIR
-#define MO_AI_MODEL_DIR "E:/WYKSY/models/suzu"
+#define MO_AI_MODEL_DIR "E:/WYKSY/models/yumai"
 #endif
 
 namespace {
@@ -171,9 +171,9 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
         const char * vp = std::getenv("MO_VOCAB_PATH");
         const std::string local_model_dir = MO_AI_MODEL_DIR;
         const std::string model_path =
-            mp && *mp ? mp : local_model_dir + "/suzu.gguf";
+            mp && *mp ? mp : local_model_dir + "/yumai.gguf";
         const std::string vocab_path =
-            vp && *vp ? vp : local_model_dir + "/suzu.vocab.txt";
+            vp && *vp ? vp : local_model_dir + "/yumai.vocab.txt";
         auto & holder = EngineHolder::instance();
         model_ok = holder.ensure(model_path, vocab_path, 40);
         if (model_ok) {

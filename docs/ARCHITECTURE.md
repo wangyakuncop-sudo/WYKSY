@@ -154,7 +154,7 @@ Direct2D 渲染（比 GDI 抗锯齿好，高 DPI 友好）：
 
 - `mo_ime` 和 `mo_cli` 都链接 `mo_ai` + `suzu_runtime`，RerankFilter 在每次候选更新后运行；
 - 上文优先读 TSF 同进程的 `ITfContext`（光标前最多 64 字），读不到再回退 UIA / 本次上屏历史；
-- `models/suzu/` 随项目提供模型（`suzu.gguf` + `suzu.vocab.txt`）；
+- `models/yumai/` 随项目提供模型（`yumai.gguf` + `yumai.vocab.txt`；权重来自 Suzu-UER6-PG200 的再分发）；
 - v4 起 `ai_rerank` 默认开启；可在 `settings.ini` 写 `ai_rerank = 0` 关闭，调试时 `MO_NO_RERANK=1` 优先级最高；
 - 送进 SRF 前先做均衡截断，避免长词被大量单字挤出打分池；无模型、超时或映射失败时退回原顺序；
 - 覆盖度安全阀 `guard_top_coverage`：重排后若首位覆盖音节数少于原首位，恢复原首位（同覆盖度仍允许模型换词），防止「啊」这类单字抢走整句首位；
@@ -189,7 +189,7 @@ v100–v112 的误排实验与修复见 `docs/STATUS.md`；默认开启的前提
 
 - 小狼毫已卸载，SRF 的 `rime_llm.dll` 不再部署
 - `third_party/srf/logic`（14k 行 C++）作为 AI 重排层**代码复用**，不重新写
-- 模型已随项目保存在 `models/suzu/`，不依赖外部 `E:\SRF`
+- 模型已随项目保存在 `models/yumai/`，不依赖外部 `E:\SRF`
 - SRF 的 `golden` 快照（605 步）继续作为 AI 层的回归基线
 
 ## 目标（已定）
@@ -198,7 +198,7 @@ v100–v112 的误排实验与修复见 `docs/STATUS.md`；默认开启的前提
 
 ## 里程碑
 
-> 状态更新于 2026-12-20（仓库 v10）。原表是**规划**，下面是**实际进度**。
+> 状态更新于 2026-12-21（仓库 v11）。原表是**规划**，下面是**实际进度**。
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|

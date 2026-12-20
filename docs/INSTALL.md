@@ -1,6 +1,6 @@
 # 语脉 —— 安装与排障
 
-> 最后更新：2026-12-20（当前仓库 v10；文中 vNN 为通用占位或历史版本）
+> 最后更新：2026-12-21（当前仓库 v11；文中 vNN 为通用占位或历史版本）
 
 这份文档只说**怎么装、装完不生效怎么办**。
 原理和代码结构见 `ARCHITECTURE.md`，功能现状见 `STATUS.md`。
@@ -12,7 +12,7 @@
 ### 最短路径
 
 ```
-双击 E:\WYKSY\install_v10.bat   （当前仓库版本；新构建会生成 install_vNN.bat）
+双击 E:\WYKSY\install_v11.bat   （当前仓库版本；新构建会生成 install_vNN.bat）
 UAC 弹窗点「是」
 装完看它打印的进程清单
 重启清单里「挂的不是最新版本」的每个应用
@@ -26,10 +26,10 @@ UAC 弹窗点「是」
 脚本只有三步，实际输出以 `mo_reg` 为准：
 
 ```
-Yumai install mo_ime_v10
+Yumai install mo_ime_v11
   OK: DllUnregisterServer returned S_OK     注销旧注册
   OK: DllRegisterServer returned S_OK       注册新版本，并回读注册表验证
-  注册表指向：E:\WYKSY\build\mo_ime_v10.dll
+  注册表指向：E:\WYKSY\build\mo_ime_v11.dll
 === 正在加载 mo_ime*.dll 的进程 ===            列出占用进程，标出旧版本
   (没有进程加载，输入法当前未激活)         刚装完、还没切到语脉时正常
 ...
@@ -39,8 +39,8 @@ Yumai install mo_ime_v10
 
 ```
   OK: DllRegisterServer returned S_OK
-  注册表指向：E:\WYKSY\build\mo_ime_v10.dll
-  全部是最新版本。                       已有应用加载 v10 时
+  注册表指向：E:\WYKSY\build\mo_ime_v11.dll
+  全部是最新版本。                       已有应用加载 v11 时
 ```
 
 刚装完显示「没有进程加载」是正常的，切到语脉并打一次字后再查；
@@ -84,16 +84,16 @@ msedge           -> mo_ime_v32.dll
 ### 怎么查
 
 ```
-E:\WYKSY\build\mo_reg.exe list v10
+E:\WYKSY\build\mo_reg.exe list v11
 ```
 
 **后面的版本号要换成你实际装的**。给了版本号它会直接告诉你哪些进程挂的是旧版本：
 
 ```
 === 正在加载 mo_ime*.dll 的进程 ===
-  WINWORD.EXE        -> E:\WYKSY\build\mo_ime_v10.dll
-  WorkBuddy-app.exe  -> E:\WYKSY\build\mo_ime_v10.dll
-  explorer.exe       -> E:\WYKSY\build\mo_ime_v24.dll
+  WINWORD.EXE        -> E:\WYKSY\build\mo_ime_v11.dll
+  WorkBuddy-app.exe  -> E:\WYKSY\build\mo_ime_v11.dll
+  explorer.exe       -> E:\WYKSY\build\mo_ime_v10.dll
 
   其中 1 个挂的不是最新版本 —— 这些应用必须重启才会用上新 DLL。
 ```
