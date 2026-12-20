@@ -138,7 +138,7 @@ std::unique_ptr<Lexicon> build_lexicon(const std::string &dict_path) {
     size_t n_user = 0;
     const size_t n_seed = add_layer(seed_lexicon(), true);
 
-    // 层 4：个人词库（%LOCALAPPDATA%\MoIME\user.mo）。
+    // 层 4：个人词库（%APPDATA%\MoIME\user.mo）。
     //
     // 加进来是为了让 cli 的排序和真实输入法一致 —— 否则调完
     // voice_to_dict.py 给词加了权，用 cli 看还是原样，根本没法验证。

@@ -66,12 +66,13 @@ src/
   tsf/         TSF 前端：按键拦截、组合串、语言栏、编辑 sink（C++/COM）
   ai/          AI 重排：接 SRF 业务层 + TSF 读上文（C++）
   ui/          Direct2D 候选窗（C++）
+  userdict/    user.mo 的跨进程锁 / 增量合并 / 原子写（C++，TSF 与同步工具共用）
   voice/       语音输入（C# / .NET）：
-    YY.Core            纯逻辑：VAD、ASR 协议、结束判定、WAV、设置
-    YY.Interop         Win32/COM：WASAPI 采集、热键、UIA 文本注入、托盘
-    YY.Speech.Local    本地流式识别（sherpa-onnx）
+    YY.Core            纯逻辑：VAD、ASR 协议、结束判定、WAV、设置、热词表
+    YY.Interop         Win32/COM：WASAPI 采集、热键、UIA 文本注入、托盘、词库同步封装
+    YY.Speech.Local    本地流式识别（sherpa-onnx，支持热词重载）
     YY.App             托盘宿主（长按 ↑ 说话）
-    YY.Cli             命令行自检（mic / asr / voice）
+    YY.Cli             命令行自检（mic / asr / voice / dict）
 third_party/
   srf/          AI 重排业务层（SRF core 的 model/runtime/logic 及必要构建文件，已内嵌）
   llama.cpp     Suzu 推理所用 llama.cpp 源码（保留构建所需源码与文档，无模型文件）
@@ -80,6 +81,7 @@ models/
 data/           词库源数据（mo.mo / word.mo / *.tsv）
 tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（90 项）
 tools/          mo_cli / mo_reg / build_dict / mo_dict_sync / voice_to_dict.py / mine_usage.py 等
+reference/      WI TSF 文本服务的只读参考（不构建、不注册）
 docs/           STATUS / ARCHITECTURE / 个人词库与使用记录（含全部踩坑）
 LICENSE         项目整体许可（GPL-3.0）
 LICENSES/       第三方许可证全文（GPL-3.0）

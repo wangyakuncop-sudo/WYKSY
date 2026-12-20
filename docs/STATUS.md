@@ -701,7 +701,7 @@ v = v.substr(0, ve + 1);    // 对
 重启清单里挂旧版本的每个应用
 ```
 
-**只用 `install_vNN.bat`，不要再手工跑 reg_helper.ps1。**
+**只用 `install_vNN.bat`；`reg_helper.ps1` 已删除，不要再用旧流程。**
 
 ### 为什么装机曾经会闪黑窗
 

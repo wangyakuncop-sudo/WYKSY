@@ -32,7 +32,7 @@ for /f "tokens=*" %%K in ('reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP" /s /f "Mo
 echo   done
 
 echo [4/5] Deleting any CLSID that points at mo_ime.dll...
-for /f "tokens=*" %%K in ('reg query "HKLM\SOFTWARE\Classes\CLSID" /s /f "mo_ime.dll" /d 2^>nul ^| findstr /i "InprocServer32"') do (
+for /f "tokens=*" %%K in ('reg query "HKLM\SOFTWARE\Classes\CLSID" /s /f "mo_ime" /d 2^>nul ^| findstr /i "InprocServer32"') do (
     set "KEY=%%K"
     setlocal enabledelayedexpansion
     set "PARENT=!KEY:\InprocServer32=!"

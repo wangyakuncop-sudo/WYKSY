@@ -72,7 +72,7 @@ int main(int argc, char ** argv) {
         std::string dir(exe);
         const size_t slash = dir.find_last_of("\\/");
         if (slash != std::string::npos) dir = dir.substr(0, slash + 1);
-        // 版本化产物（mo_ime_v5.dll 等）优先按编号取最新一份。
+        // 版本化产物（mo_ime_vN.dll）按编号取最新一份。
         int best_ver = -1;
         WIN32_FIND_DATAA fd{};
         const std::string pattern = dir + "mo_ime_v*.dll";
@@ -87,16 +87,7 @@ int main(int argc, char ** argv) {
             } while (FindNextFileA(find, &fd));
             FindClose(find);
         }
-        if (path.empty()) {
-            const char * names[] = {"mo_ime.dll", "mo_ime_final.dll"};
-            for (const char * n : names) {
-                const std::string p = dir + n;
-                if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                    path = p;
-                    break;
-                }
-            }
-        }
+        // 不再兜底找 mo_ime.dll / mo_ime_final.dll：那会把旧版本当成当前版本测。
         if (path.empty()) path = dir + "mo_ime_vNN.dll";   // 只为了让报错信息像样
     }
     std::printf("=== Mo IME TSF 自测 ===\n");

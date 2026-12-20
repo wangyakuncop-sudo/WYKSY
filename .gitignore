@@ -23,3 +23,6 @@ llm_errors.txt
 
 # 词库原始数据（可从 Unicode 官网重新下载）
 /data/raw/
+
+# 测试离屏渲染产物
+candwin_render.png

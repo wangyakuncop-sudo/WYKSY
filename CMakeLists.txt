@@ -71,6 +71,9 @@ add_executable(mo_diag_state tools/diag_state.cpp)
 target_link_libraries(mo_diag_state PRIVATE ole32)
 add_dependencies(mo_diag_state mo_ime)
 
+# ---- DLL 加载诊断（依赖缺失 / 位数不匹配 / 导出不全）----
+add_executable(mo_diag_load tools/diag_load.cpp)
+
 # ---- CC-CEDICT 词库生成 ----
 add_executable(mo_cedict tools/gen_cedict.cpp)
 target_link_libraries(mo_cedict PRIVATE mo_engine)

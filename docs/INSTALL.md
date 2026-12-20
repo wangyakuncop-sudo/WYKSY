@@ -173,7 +173,7 @@ rem 新写法（不闪）
 "%REG%" register "%DLL%"
 ```
 
-`reg_helper.ps1` 保留着但**不再被任何脚本引用**，可以删。
+`reg_helper.ps1` 已删除（2026-12 清理）；构建/安装只用原生 `mo_reg`。
 
 ---
 

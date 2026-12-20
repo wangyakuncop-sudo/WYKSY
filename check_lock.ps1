@@ -53,5 +53,5 @@ if ($found -eq 0) {
     Write-Host "    (no owner found - could be a pending delete or AV scan)"
 }
 Write-Host ""
-Write-Host "  Close the programs above, or reboot, then rerun rebuild.bat."
+Write-Host "  Close the programs above, or reboot, then rerun build.py / install_vNN.bat."
 exit 1
