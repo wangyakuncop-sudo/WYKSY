@@ -172,7 +172,7 @@ v100–v112 的误排实验与修复见 `docs/STATUS.md`；默认开启的前提
 **许可说明**：白霜上游仓库为 GPL-3.0，CC-CEDICT 为 CC BY-SA 4.0；
 `data/CC-CEDICT-LICENSE.txt` 只覆盖 CC-CEDICT 部分。GPL-3.0 全文已放入
 `LICENSES/GPL-3.0.txt`，第三方组件与数据归属见 `THIRD_PARTY_NOTICES.md`；
-项目自身采用何种整体许可仍需在对外发布前确认。
+项目整体采用 GPL-3.0，全文见根目录 [LICENSE](../LICENSE)。
 
 ## 旧项目处置（已定）
 

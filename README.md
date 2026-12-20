@@ -81,6 +81,7 @@ data/           词库源数据（mo.mo / word.mo / *.tsv）
 tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（90 项）
 tools/          mo_cli / mo_reg / build_dict / mo_dict_sync / voice_to_dict.py / mine_usage.py 等
 docs/           STATUS / ARCHITECTURE / 个人词库与使用记录（含全部踩坑）
+LICENSE         项目整体许可（GPL-3.0）
 LICENSES/       第三方许可证全文（GPL-3.0）
 THIRD_PARTY_NOTICES.md   第三方组件、词库与模型来源/许可说明
 ```
@@ -148,4 +149,4 @@ v10 把前缀树节点的 `unordered_map` 子节点改成**按音节排序的 ve
 ## 已知尚未做的（可选）
 
 - SRF 的「候选生成」「两阶段」还没接（简拼/混合输入的收益主要在这）。
-- 词库合并来源包含白霜（GPL-3.0）与 CC-CEDICT（CC BY-SA 4.0）；第三方 GPL-3.0 文本已补到 `LICENSES/GPL-3.0.txt`，组件归属见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，项目整体发布许可仍需确认。
+- 词库合并来源包含白霜（GPL-3.0）与 CC-CEDICT（CC BY-SA 4.0）；第三方 GPL-3.0 文本已补到 `LICENSES/GPL-3.0.txt`，组件归属见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，项目整体采用 GPL-3.0（见根目录 [LICENSE](LICENSE)）。
