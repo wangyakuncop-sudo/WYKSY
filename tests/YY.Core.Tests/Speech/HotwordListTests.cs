@@ -51,6 +51,39 @@ public sealed class HotwordListTests
     }
 
     [Test]
+    public void IsStaleTracksUserDictionaryChanges()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "yy_hotword_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var user = Path.Combine(dir, "user.mo");
+            var phrases = Path.Combine(dir, "phrases.txt");
+            var outPath = Path.Combine(dir, "hotwords.txt");
+            WriteUserMo(user, new (string, int, double)[] { ("词库优化", 1, 3000) });
+            File.WriteAllText(phrases, "微信\twei xin\n", Encoding.UTF8);
+
+            var path = HotwordList.Build(user, phrases, outPath);
+            Assert.Equal(outPath, path);
+            Assert.False(HotwordList.IsStale(user, phrases, outPath), "刚生成不应过期");
+
+            // 模拟 user.mo 比热词表新（打字新学 / 手工 --add）。
+            File.SetLastWriteTimeUtc(outPath, DateTime.UtcNow.AddMinutes(-2));
+            File.SetLastWriteTimeUtc(user, DateTime.UtcNow.AddMinutes(-1));
+            Assert.True(HotwordList.IsStale(user, phrases, outPath));
+
+            // 内容没变时 Build 不重写内容，但会把 mtime 刷新到当前，IsStale 随之变假。
+            var again = HotwordList.Build(user, phrases, outPath);
+            Assert.Equal(outPath, again);
+            Assert.False(HotwordList.IsStale(user, phrases, outPath));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
     public void EmptyResultDeletesStaleFile()
     {
         var dir = Path.Combine(Path.GetTempPath(), "yy_hotword_test_" + Guid.NewGuid().ToString("N"));

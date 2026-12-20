@@ -25,6 +25,43 @@ public static class HotwordList
     public static string DefaultPath => YyPaths.HotwordsPath;
 
     /// <summary>
+    /// 源文件（user.mo / phrases.txt）是否比当前热词表新。用于 YY 定时检查：
+    /// 手动加词或打字新学一个词后，不用等下一次语音同步也能刷新热词。
+    /// </summary>
+    public static bool IsStale(string? userMoPath = null, string? phrasesTxtPath = null,
+                               string? outPath = null)
+    {
+        try
+        {
+            var appdata = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            userMoPath ??= Path.Combine(appdata, "MoIME", "user.mo");
+            phrasesTxtPath ??= Path.Combine(appdata, "MoIME", "phrases.txt");
+            outPath ??= DefaultPath;
+
+            var sources = false;
+            var newest = DateTime.MinValue;
+            if (File.Exists(userMoPath))
+            {
+                sources = true;
+                newest = File.GetLastWriteTimeUtc(userMoPath);
+            }
+            if (File.Exists(phrasesTxtPath))
+            {
+                sources = true;
+                var t = File.GetLastWriteTimeUtc(phrasesTxtPath);
+                if (t > newest) newest = t;
+            }
+            if (!File.Exists(outPath)) return sources;
+            if (!sources) return true;
+            return newest > File.GetLastWriteTimeUtc(outPath);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 生成热词表。返回实际路径；没有热词时返回 null（并删掉旧文件）。
     /// 所有 IO 失败都返回 null，不抛 —— 热词是增强项，不能影响语音主流程。
     /// </summary>
@@ -87,10 +124,30 @@ public static class HotwordList
                 return null;
             }
 
+            var text = string.Join("\n", picked) + "\n";
+            if (File.Exists(outPath))
+            {
+                // 内容没变时不重写：mtime 不变，本地识别器就不会白重载一次模型。
+                // 但仍把 mtime 刷新到当前，表示这份内容已经检查过（IsStale 不会再触发）。
+                if (File.ReadAllText(outPath) == text)
+                {
+                    try { File.SetLastWriteTimeUtc(outPath, DateTime.UtcNow); } catch { }
+                    return outPath;
+                }
+            }
+
             var dir = Path.GetDirectoryName(outPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(outPath, string.Join("\n", picked) + "\n",
-                              new System.Text.UTF8Encoding(false));
+            var tmp = outPath + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(tmp, text, new System.Text.UTF8Encoding(false));
+                File.Move(tmp, outPath, true);   // 同卷原子替换，识别器不会读到半个文件
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
             return outPath;
         }
         catch

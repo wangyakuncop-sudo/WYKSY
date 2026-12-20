@@ -149,6 +149,22 @@ public sealed class SherpaStreamingAsr : IStreamingAsr
     }
 
     /// <summary>
+    /// 模型已就绪且当前没有解码线程在跑。宿主在热词刷新后可以趁空闲
+    /// 预先重建 recognizer，避免下一次说话时才在录音中重载。
+    /// </summary>
+    public bool IsReadyAndIdle
+    {
+        get
+        {
+            lock (_sync)
+            {
+                if (_disposed || _recognizer is null) return false;
+                return _worker is null || !_worker.IsAlive;
+            }
+        }
+    }
+
+    /// <summary>
     /// 后台加载模型（200–600 ms）。可重复调用，返回同一个进行中的任务。
     /// 模型缺失 / 加载异常 → 返回 false，之后 <see cref="IsAvailable"/> 保持 false。
     /// </summary>
@@ -181,65 +197,87 @@ public sealed class SherpaStreamingAsr : IStreamingAsr
                 return false;
             }
 
-            string? hotwords;
-            lock (_sync)
+            // 启动时同步工具可能刚好改了热词表：如果加载期间指纹变了，
+            // 丢掉刚建好的 recognizer 用新文件再建一次，避免第一次说话
+            // 还要在录音中重载模型（那会把首字拖到 2 秒级）。
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                hotwords = _hotwordsPath;
-            }
-            var useHotwords = !string.IsNullOrWhiteSpace(hotwords) && File.Exists(hotwords);
-
-            var config = new SherpaOnnx.OnlineRecognizerConfig
-            {
-                FeatConfig = new SherpaOnnx.FeatureConfig { SampleRate = SampleRate, FeatureDim = 80 },
-                ModelConfig = new SherpaOnnx.OnlineModelConfig
+                string? hotwords;
+                lock (_sync)
                 {
-                    Transducer = new SherpaOnnx.OnlineTransducerModelConfig
+                    hotwords = _hotwordsPath;
+                }
+                var hotwordsKey = HotwordsKey(hotwords);
+                var useHotwords = !string.IsNullOrWhiteSpace(hotwords) && File.Exists(hotwords);
+
+                var config = new SherpaOnnx.OnlineRecognizerConfig
+                {
+                    FeatConfig = new SherpaOnnx.FeatureConfig { SampleRate = SampleRate, FeatureDim = 80 },
+                    ModelConfig = new SherpaOnnx.OnlineModelConfig
                     {
-                        Encoder = Path.Combine(dir, ModelLocator.RequiredFiles[0]),
-                        Decoder = Path.Combine(dir, ModelLocator.RequiredFiles[1]),
-                        Joiner = Path.Combine(dir, ModelLocator.RequiredFiles[2]),
+                        Transducer = new SherpaOnnx.OnlineTransducerModelConfig
+                        {
+                            Encoder = Path.Combine(dir, ModelLocator.RequiredFiles[0]),
+                            Decoder = Path.Combine(dir, ModelLocator.RequiredFiles[1]),
+                            Joiner = Path.Combine(dir, ModelLocator.RequiredFiles[2]),
+                        },
+                        Tokens = Path.Combine(dir, ModelLocator.RequiredFiles[3]),
+                        NumThreads = 1,
+                        Provider = "cpu",
+                        Debug = 0,
                     },
-                    Tokens = Path.Combine(dir, ModelLocator.RequiredFiles[3]),
-                    NumThreads = 1,
-                    Provider = "cpu",
-                    Debug = 0,
-                },
-                // 没有热词：保持原来的 greedy_search（最低延迟）。
-                // 有热词：sherpa 的热词只支持 modified_beam_search，且必须是
-                // transducer；本模型正是 streaming zipformer，tokens 是中文单字
-                // （cjkchar）。
-                DecodingMethod = useHotwords ? "modified_beam_search" : "greedy_search",
-                MaxActivePaths = 4,
-                EnableEndpoint = 1,
-                Rule1MinTrailingSilence = 2.4f,
-                Rule2MinTrailingSilence = 1.2f,
-                Rule3MinUtteranceLength = 20f,
-            };
-            if (useHotwords && hotwords is not null)
-            {
-                config.HotwordsFile = hotwords;
-                config.HotwordsScore = 2.0f;
-                config.ModelConfig.ModelingUnit = "cjkchar";
-                config.ModelConfig.ModelType = "zipformer";
-            }
-
-            var recognizer = new SherpaOnnx.OnlineRecognizer(config);
-
-            lock (_sync)
-            {
-                if (_disposed)
+                    // 没有热词：保持原来的 greedy_search（最低延迟）。
+                    // 有热词：sherpa 的热词只支持 modified_beam_search，且必须是
+                    // transducer；本模型正是 streaming zipformer，tokens 是中文单字
+                    // （cjkchar）。
+                    DecodingMethod = useHotwords ? "modified_beam_search" : "greedy_search",
+                    MaxActivePaths = 4,
+                    EnableEndpoint = 1,
+                    Rule1MinTrailingSilence = 2.4f,
+                    Rule2MinTrailingSilence = 1.2f,
+                    Rule3MinUtteranceLength = 20f,
+                };
+                if (useHotwords && hotwords is not null)
                 {
-                    // 加载期间已被 Dispose：别把 recognizer 挂上去（会变成没人管的泄漏）
-                    recognizer.Dispose();
-                    return false;
+                    config.HotwordsFile = hotwords;
+                    config.HotwordsScore = 2.0f;
+                    config.ModelConfig.ModelingUnit = "cjkchar";
+                    config.ModelConfig.ModelType = "zipformer";
                 }
 
-                _recognizer = recognizer;
-                _modelDir = dir;
-                _loadedHotwordsKey = HotwordsKey(hotwords);
+                var recognizer = new SherpaOnnx.OnlineRecognizer(config);
+                var stale = false;
+
+                lock (_sync)
+                {
+                    if (_disposed)
+                    {
+                        // 加载期间已被 Dispose：别把 recognizer 挂上去（会变成没人管的泄漏）
+                        recognizer.Dispose();
+                        return false;
+                    }
+
+                    var currentKey = HotwordsKey(_hotwordsPath);
+                    if (attempt == 0 && currentKey != hotwordsKey)
+                    {
+                        stale = true;   // 加载期间热词变了，重来一次
+                    }
+                    else
+                    {
+                        _recognizer = recognizer;
+                        _modelDir = dir;
+                        _loadedHotwordsKey = hotwordsKey;
+                        return true;
+                    }
+                }
+
+                if (stale)
+                {
+                    try { recognizer.Dispose(); } catch { }
+                }
             }
 
-            return true;
+            return false;
         }
         catch (Exception)
         {

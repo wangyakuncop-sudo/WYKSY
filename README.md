@@ -79,7 +79,7 @@ third_party/
 models/
   suzu/         AI 重排模型（suzu.gguf + suzu.vocab.txt）
 data/           词库源数据（mo.mo / word.mo / *.tsv）
-tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（90 项）
+tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（91 项）
 tools/          mo_cli / mo_reg / build_dict / mo_dict_sync / voice_to_dict.py / mine_usage.py 等
 reference/      WI TSF 文本服务的只读参考（不构建、不注册）
 docs/           STATUS / ARCHITECTURE / 个人词库与使用记录（含全部踩坑）
@@ -93,7 +93,7 @@ THIRD_PARTY_NOTICES.md   第三方组件、词库与模型来源/许可说明
 ```bat
 python build.py                    :: 输入法（Release，CMake + Ninja + MSVC），689 项测试（C++ 679 + 脚本 10）
 build.cmd build YY.sln -c Release  :: 语音（.NET 10）
-build.cmd run --project tests\YY.Core.Tests -c Release   :: 语音 90 项测试
+build.cmd run --project tests\YY.Core.Tests -c Release   :: 语音 91 项测试
 ```
 
 - **只支持 Windows**：MSVC + Windows SDK + Ninja（build.py 已自动定位）。
@@ -114,7 +114,7 @@ build.cmd run --project tests\YY.Core.Tests -c Release   :: 语音 90 项测试
 | `mo_ai_test` | 19 | AI 重排（含覆盖度安全阀回归） |
 | `mo_lang_bar_test` | 12 | 语言栏 |
 | 工具脚本 | 10 | flags 保留 / 幂等 / 损坏保护 / --since / 同步撤销 / 事务恢复 / 待确认新词 / 手工加词 |
-| `YY.Core.Tests` | 90 | VAD / ASR 协议 / 文本拼接 / WAV / 设置 / 热词表 / 架构约束 |
+| `YY.Core.Tests` | 91 | VAD / ASR 协议 / 文本拼接 / WAV / 设置 / 热词表 / 架构约束 |
 
 > `tests/data/regression.tsv` 已在 v10 重建（95 条高频词基线），回归集恢复运行；
 > 实际跑到的检查项为 689 项（C++ 679 + Python 10）。

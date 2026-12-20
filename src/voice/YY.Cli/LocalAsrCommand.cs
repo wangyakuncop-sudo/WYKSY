@@ -9,7 +9,7 @@ namespace YY.Cli;
 /// <summary>
 /// 本地流式识别自检：把一段 WAV 喂给 sherpa-onnx（与 YY.App 用的是同一个实现）。
 ///
-///   yy asr local &lt;wav&gt; [--model-dir &lt;目录&gt;]
+///   yy asr local &lt;wav&gt; [--model-dir &lt;目录&gt;] [--no-hotwords]
 ///
 /// 用途：不用开整个 App 就能确认"模型在不在、native 能不能加载、识别效果如何"。
 /// </summary>
@@ -21,12 +21,19 @@ internal static class LocalAsrCommand
 
         string? wav = null;
         string? modelDir = null;
+        var noHotwords = false;
 
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--model-dir" && i + 1 < args.Length)
             {
                 modelDir = args[++i];
+                continue;
+            }
+
+            if (args[i] == "--no-hotwords")
+            {
+                noHotwords = true;
                 continue;
             }
 
@@ -58,7 +65,7 @@ internal static class LocalAsrCommand
         Console.WriteLine("模型目录：" + dir);
         Console.WriteLine($"音频：{pcm.SampleRate} Hz / {pcm.DurationMs} ms / {pcm.Pcm16.Length} 字节");
 
-        using var asr = new SherpaStreamingAsr(HotwordList.Build());
+        using var asr = new SherpaStreamingAsr(noHotwords ? null : HotwordList.Build());
 
         var warm = Stopwatch.StartNew();
         var ready = asr.WarmUpAsync().GetAwaiter().GetResult();
@@ -72,7 +79,21 @@ internal static class LocalAsrCommand
             return 1;
         }
 
-        asr.Partial += text => Console.Error.WriteLine("  [预览] " + text);
+        var run = new Stopwatch();
+        long firstPreview = -1;
+        asr.Partial += text =>
+        {
+            if (firstPreview < 0)
+            {
+                firstPreview = run.ElapsedMilliseconds;
+                Console.Error.WriteLine("  [预览 +" + firstPreview + "ms] " + text);
+            }
+            else
+            {
+                Console.Error.WriteLine("  [预览] " + text);
+            }
+        };
+        run.Restart();
         asr.Reset();
 
         // 100 ms 一块，与真实采集的节奏一致
@@ -89,7 +110,7 @@ internal static class LocalAsrCommand
         var text = asr.FinishAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
         sw.Stop();
 
-        Console.WriteLine($"定稿（{sw.ElapsedMilliseconds} ms）：{(text.Length == 0 ? "(空)" : text)}");
+        Console.WriteLine($"首字（{firstPreview} ms）/ 定稿（{sw.ElapsedMilliseconds} ms）：{(text.Length == 0 ? "(空)" : text)}");
 
         return text.Length > 0 ? 0 : 1;
     }

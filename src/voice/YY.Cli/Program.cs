@@ -76,8 +76,8 @@ internal static class Program
                                                   整段识别一段 WAV，打印耗时与文本
               yy asr diag [--key K] [--app <app_id>] [--wav <wav>]
                                                   体检：Key 是否有效 / 账号下有没有应用 / 语音接口能否调通
-              yy asr local <wav> [--model-dir <目录>]
-                                                  本地 sherpa 流式识别（与 YY.App 同一个实现），打印预览与定稿
+              yy asr local <wav> [--model-dir <目录>] [--no-hotwords]
+                                                  本地 sherpa 流式识别（与 YY.App 同一个实现），打印预览、首字与定稿
 
             密钥（YY 没有设置界面，Key 只能从这里写进 secrets.bin）：
               yy key status                        只看有没有（掩码，不打印原文）

@@ -570,7 +570,16 @@ public partial class App : Application
 
     private void OnDictSyncTick(object? sender, EventArgs e)
     {
+        // 打字新学 / 手工 --add 改的是 user.mo，不一定伴随新的 phrases；
+        // 每 5 分钟顺手检查热词表是否落后，追上后下一次说话就不用临场重载模型。
+        RefreshHotwordsIfStale();
         _ = MaybeSyncVoiceDictAsync(automatic: true);
+    }
+
+    private void RefreshHotwordsIfStale()
+    {
+        if (!HotwordList.IsStale()) return;
+        RefreshVoiceHotwords();
     }
 
     /// <summary>
@@ -654,7 +663,18 @@ public partial class App : Application
     private void RefreshVoiceHotwords()
     {
         var hotwords = HotwordList.Build();
-        _localSherpa?.SetHotwords(hotwords);
+        if (_localSherpa is not null)
+        {
+            _localSherpa.SetHotwords(hotwords);
+
+            // 空闲时立刻在后台重建 recognizer；如果正在说话，等下一轮
+            // 开始前 RefreshConfiguration 再换，避免打断当前识别。
+            if (_localSherpa.IsReadyAndIdle)
+            {
+                _localSherpa.RefreshConfiguration();
+                _ = _localSherpa.WarmUpAsync();
+            }
+        }
         Log.Info("语音热词已刷新：" + (hotwords is null ? "无（greedy_search）" : hotwords));
     }
 
