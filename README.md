@@ -3,6 +3,19 @@
 Windows 中文输入法 + 全局语音输入，两者合二为一。
 **语音说的词自动进输入法的个人词库** —— 说过的词，打字更靠前。
 
+> **当前状态（2026-12-20）**：当前安装版本为 v10；输入法、语音输入、双向词库联动、
+> 热词刷新与本地识别均已跑通。测试共 **780 项全绿**（C++ 679 + Python 10 + C# 91）。
+
+## 先看哪里
+
+| 想了解 | 文档 |
+|---|---|
+| 功能、当前进度与历史坑 | [docs/STATUS.md](docs/STATUS.md) |
+| 分层、词库格式、语音联动链路 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 安装、重启生效、排障 | [docs/INSTALL.md](docs/INSTALL.md) |
+| 从迁移到 v10 的完整工程记录 | [docs/个人词库与使用记录.md](docs/个人词库与使用记录.md) |
+| 第三方组件、词库与模型许可 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+
 ## 名字
 
 **语脉** = 语音 + 文字两条脉络。口说为语、手打为文，同属一条输入之路；
@@ -58,6 +71,18 @@ Windows 中文输入法 + 全局语音输入，两者合二为一。
 - **云端热词**：千帆 `vop_asr` 目前只接受 `app_id/file/agent_code`，没有热词或
   n-best 字段；客户端不猜未文档化参数，热词只作用于本地 sherpa。
 
+## 语音热词与识别速度
+
+- 个人词库或短语比热词表新时，YY 每 5 分钟检查一次并在识别器空闲时后台预重建；
+  正在说话则在下一轮开始前切换，不打断当前识别。
+- 热词表内容没变不重写；内容变化时用临时文件原子替换，避免识别器读到半个文件。
+  识别器按 `mtime + size` 判断变化，所以刷新检查时间仍会触发重载；YY 用空闲预重建
+  把这次重载移出录音路径。
+- 本地 14M 模型预热后，首字约 **220–232ms**（SAPI 合成句按 100ms 块回放）。
+  热词模式与无热词模式差异在测量噪声内；App 里约 1.3 秒的首字主要是
+  300ms 长按阈值 + 音频累积，不是模型解码耗时。
+- 复测入口：`yy asr local`（其中 `--no-hotwords` 可关热词对比）。
+
 ## 目录
 
 ```
@@ -82,11 +107,28 @@ data/           词库源数据（mo.mo / word.mo / *.tsv）
 tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（91 项）
 tools/          mo_cli / mo_reg / build_dict / mo_dict_sync / voice_to_dict.py / mine_usage.py 等
 reference/      WI TSF 文本服务的只读参考（不构建、不注册）
-docs/           STATUS / ARCHITECTURE / 个人词库与使用记录（含全部踩坑）
+docs/           STATUS / ARCHITECTURE / INSTALL / 个人词库与使用记录（含全部踩坑）
 LICENSE         项目整体许可（GPL-3.0）
 LICENSES/       第三方许可证全文（GPL-3.0）
 THIRD_PARTY_NOTICES.md   第三方组件、词库与模型来源/许可说明
 ```
+
+## 根目录脚本
+
+| 脚本 | 用途 |
+|---|---|
+| `build.py` | 输入法一键构建：编译、DLL 新鲜度校验、测试、生成 `install_vN.bat` |
+| `build.cmd` | 调用本机 .NET SDK：`build.cmd build/run ...`（YY 与 C# 测试） |
+| `publish.cmd` | 发布 YY 到 `dist/` |
+| `install_v10.bat` | 当前版本的注册脚本；每次 `build.py` 会生成对应的 `install_vN.bat` |
+| `check_lock.ps1` | 检查 DLL 是否被占用并列出持有进程：`-Dll <路径>` |
+| `reload_ime.ps1` | 列出已加载 `mo_ime*.dll` 的进程；`-RestartHosts` 重启输入法宿主 |
+| `emergency-fix.bat` | 紧急注销输入法，系统异常时先止损 |
+| `panic-stop.bat` | 紧急停止吃键：清理注册并结束持有 DLL 的进程 |
+| `cleanup-all.bat` | 彻底清理所有注册痕迹，之后注销重登 |
+| `uninstall.bat` | 正常注销当前 DLL 并清理残留键 |
+
+> 排障时优先用 `mo_reg.exe list vN` 看谁还挂着旧 DLL；紧急脚本会改系统注册表，按文档用完后再恢复正常安装。
 
 ## 构建
 
@@ -117,7 +159,7 @@ build.cmd run --project tests\YY.Core.Tests -c Release   :: 语音 91 项测试
 | `YY.Core.Tests` | 91 | VAD / ASR 协议 / 文本拼接 / WAV / 设置 / 热词表 / 架构约束 |
 
 > `tests/data/regression.tsv` 已在 v10 重建（95 条高频词基线），回归集恢复运行；
-> 实际跑到的检查项为 689 项（C++ 679 + Python 10）。
+> 输入法实际跑到的检查项为 689 项（C++ 679 + Python 10）；另有语音 C# 91 项，见上表。
 
 ## 数据目录（**没改名**）
 

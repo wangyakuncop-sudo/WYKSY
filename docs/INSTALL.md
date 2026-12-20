@@ -1,6 +1,6 @@
 # 语脉 —— 安装与排障
 
-> 最后更新：2026-12-19（当前仓库 v10；文中 vNN 为通用占位或历史版本）
+> 最后更新：2026-12-20（当前仓库 v10；文中 vNN 为通用占位或历史版本）
 
 这份文档只说**怎么装、装完不生效怎么办**。
 原理和代码结构见 `ARCHITECTURE.md`，功能现状见 `STATUS.md`。
@@ -12,7 +12,7 @@
 ### 最短路径
 
 ```
-双击 E:\WYKSY\install_vNN.bat
+双击 E:\WYKSY\install_v10.bat   （当前仓库版本；新构建会生成 install_vNN.bat）
 UAC 弹窗点「是」
 装完看它打印的进程清单
 重启清单里「挂的不是最新版本」的每个应用
@@ -23,13 +23,16 @@ UAC 弹窗点「是」
 
 ### install_vNN.bat 做了什么
 
-四步，全在脚本输出里能看到：
+脚本只有三步，实际输出以 `mo_reg` 为准：
 
 ```
-[1/4] Unregistering old install...     注销旧版本
-[2/4] Registering mo_ime_vNN...        注册新版本
-[3/4] Verifying...                     查注册表指向对不对
-[4/4] Checking which apps still hold an old DLL...   列出占用进程
+Yumai install mo_ime_v10
+  OK: DllUnregisterServer returned S_OK     注销旧注册
+  OK: DllRegisterServer returned S_OK       注册新版本，并回读注册表验证
+  注册表指向：E:\WYKSY\build\mo_ime_v10.dll
+=== 正在加载 mo_ime*.dll 的进程 ===            列出占用进程，标出旧版本
+  (没有进程加载，输入法当前未激活)         刚装完、还没切到语脉时正常
+...
 ```
 
 成功的关键输出：
@@ -37,9 +40,11 @@ UAC 弹窗点「是」
 ```
   OK: DllRegisterServer returned S_OK
   注册表指向：E:\WYKSY\build\mo_ime_v10.dll
-  CLSID -> DLL OK
-  TIP entry OK
+  全部是最新版本。                       已有应用加载 v10 时
 ```
+
+刚装完显示「没有进程加载」是正常的，切到语脉并打一次字后再查；
+如果末尾显示「其中 N 个挂的不是最新版本」，就按下面第二节重启对应应用。
 
 ### 需要管理员权限
 
@@ -244,8 +249,10 @@ mo_cli.exe --sentence jintiantianqi # 整句（generate_sentence）
 ### 只卸载
 
 ```
-build\mo_reg.exe unregister E:\WYKSY\build\mo_ime_vNN.dll
+build\mo_reg.exe unregister
 ```
+
+省略 DLL 路径时注销注册表当前指向的版本；也可以显式传 DLL 路径。
 
 ### 系统状态异常时彻底清理
 
@@ -262,10 +269,10 @@ cleanup-all.bat   （管理员）
 ## 八、完整重装流程（改了 DLL 之后）
 
 ```
-1. ninja -C build                              编译
+1. python build.py                             构建 + 测试 + 生成新的 install_vN.bat
 2. build\mo_reg.exe list                       看谁占用
 3. 关掉所有能打字的窗口（WorkBuddy / Edge / 记事本）
-4. 双击 install_vNN.bat                        注册
+4. 双击新生成的 install_vN.bat                注册
 5. 重新打开应用                                让它们加载新 DLL
 6. 打字验证
 ```

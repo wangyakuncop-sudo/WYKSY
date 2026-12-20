@@ -1,6 +1,6 @@
 # 语脉输入法 —— 现状说明（含历史记录）
 
-> 最后更新：2026-12-19（当前仓库 v10）
+> 最后更新：2026-12-20（当前仓库 v10）
 >
 > 迁移说明：本文件主体保留迁移前（v113 时代）的工程记录，文中 `vNN` 是旧版本号，
 > 与当前仓库 `build.py` 的编号不连续；当前构建与测试状态以本节和 [README](../README.md) 为准。
@@ -8,11 +8,20 @@
 
 ## 一句话
 
-**已真机可用。** 整句输入、候选质量、用户词学习全部跑通，
+**已真机可用。** v10 已安装；整句输入、候选质量、用户词学习、语音输入与双向词库联动全部跑通，
 **学习成果能跨进程保留、有备份、坏不掉。**
-**当前 C++ 自测 679 项 + 工具脚本 10 项全绿（历史版本曾记录 596 项）。**
+**测试全绿：C++ 679 + Python 工具 10 + 语音 C# 91 = 780 项（C++ 历史版本曾记录 596 项）。**
 
 > `tests/data/regression.tsv` 已在 v10 重建（95 条高频词基线），回归集恢复运行。
+
+## 最近一轮（2026-12-20）
+
+- 热词表内容不变不重写、变化时原子替换；YY 每 5 分钟检查 `IsStale`，识别器空闲时预重建，正在识别则不打断。
+- 本地识别器加载期间若热词指纹变化会丢弃旧实例重试，避免把模型重载拖进第一次说话。
+- 本地 14M 模型首字实测 **220–232ms**（SAPI 合成句、100ms 块回放）；App 的约 1.3 秒首字包含 300ms 长按阈值与音频累积。
+- 热词模式 `modified_beam_search` 与无热词 `greedy_search` 的首字差异在测量噪声内。
+- 新增 `yy asr local --no-hotwords` 与首字/预热计时；C# 测试 90 → 91。
+- 同步的权重/事务/待确认新词链路在个人词库记录第三十、三十一节有完整说明。
 
 ## 能用的部分
 
@@ -29,9 +38,10 @@
 | AI 重排（复用 SRF 业务层） | ✅ 接上 TSF 上文后可用 | 19 项测试 + 真机验证 |
 | 按键安全阀 | ✅ 完成 | 149 项（`mo_key_safety`） |
 | Direct2D 候选窗 | ✅ 真机验证通过 | 22 项 |
+| **语音输入（YY）** | ✅ v10 | 91 项（`YY.Core.Tests`）+ CLI/真机冒烟 |
 | **TSF 前端** | ✅ **真机可用** | — |
 
-**测试总数：689 项，0 失败（C++ 679 + Python 工具脚本 10）。**
+**测试总数：780 项，0 失败（C++ 679 + Python 工具脚本 10 + C# 91）。**
 
 | 程序 | 项数 | 覆盖 |
 |---|---|---|
@@ -44,6 +54,7 @@
 | `mo_ai_test` | 19 | AI 重排（含覆盖度安全阀回归） |
 | `mo_lang_bar_test` | 12 | 语言栏 |
 | 工具脚本（Python） | 10 | flags 保留 / 幂等 / 损坏保护 / --since / 同步撤销 / 事务恢复 / 待确认新词 / 手工加词 |
+| `YY.Core.Tests` | 91 | VAD / ASR 协议 / 文本拼接 / WAV / 设置 / 热词表 / 架构约束 |
 
 ## 简拼
 
@@ -795,31 +806,48 @@ cleanup-all.bat   （管理员权限）
 ## 项目结构
 
 ```
-src/                     核心代码约 6400 行
-  engine/    拼音引擎（音节表、切分、词库、候选、seed）
-  ai/        AI 重排（复用 SRF 业务层，默认开启）
-  tsf/       TSF 前端（真机可用）
-  ui/        Direct2D 候选窗（真机可用）
-tools/                   工具约 3400 行
-  cli.cpp           拼音查询器（--sentence 走整句 DP）
-  build_dict.cpp    词库编译工具
-  mo_reg.cpp        注册/注销 + 列出占用进程（替代 reg_helper.ps1）
-  selftest.cpp      COM 链路自测（17 项，已纳入 build.py 测试）
-  enum_ime.cpp      系统输入法枚举
-  diag_state.cpp    输入法状态诊断
-  gen_cedict.cpp    历史 CC-CEDICT 生成器（当前数据见 ARCHITECTURE「词库来源」）
-  gen_char.py       Unihan → char.tsv（全局字频归一）
+src/                     C++ 输入法核心约 1.3 万行 + C# 语音输入约 1.4 万行
+  engine/     拼音引擎（音节表、切分、词库、候选、seed）
+  ai/         AI 重排（复用 SRF 业务层，默认开启）
+  tsf/        TSF 前端（真机可用）
+  ui/         Direct2D 候选窗（真机可用）
+  userdict/   user.mo 跨进程锁 / 增量合并 / 原子写（TSF 与同步工具共用）
+  voice/
+    YY.Core          纯逻辑：VAD、ASR 协议、结束判定、WAV、设置、热词表
+    YY.Interop       Win32/COM：采集、热键、UIA 文本注入、托盘、词库同步封装
+    YY.Speech.Local  本地流式识别（sherpa-onnx，支持热词重载）
+    YY.App           托盘宿主（长按 ↑ 说话）
+    YY.Cli           命令行自检（mic / asr / voice / dict）
+tools/                   工具约 5600 行
+  cli.cpp             拼音查询器（--sentence 走整句 DP）
+  build_dict.cpp      词库编译工具（mo_dict）
+  dict_sync.cpp       原生词库同步（mo_dict_sync：幂等 / WAL / pending / --add / 撤销）
+  mo_reg.cpp          注册/注销 + 列出占用进程（替代 reg_helper.ps1）
+  selftest.cpp        COM 链路自测（17 项，已纳入 build.py 测试）
+  enum_ime.cpp        系统输入法枚举
+  diag_state.cpp      输入法状态诊断
+  diag_load.cpp       DLL 加载 / 导出链诊断
+  gen_cedict.cpp      历史 CC-CEDICT 生成器（当前数据见 ARCHITECTURE「词库来源」）
+  gen_char.py         Unihan → char.tsv（全局字频归一）
+  voice_to_dict.py    离线语音同步备用（flags / 锁 / WAL 与原生工具一致）
+  mine_usage.py       从 usage.tsv 提词
+  mo_dict_io.py       上述脚本共用的 user.mo 读取 / 写入
 data/
-  char.tsv          单字词库源（Unihan 派生）7887 条
-  word.tsv          白霜 + CC-CEDICT 合并源（394081 行，编译后 393419 条）
-  raw/              原始数据（CC-CEDICT.gz、Unihan.zip）
-tests/                   测试约 1400 行
+  char.tsv            单字词库源（Unihan 派生）7887 条
+  word.tsv            白霜 + CC-CEDICT 合并源（394081 行，编译后 393419 条）
+  raw/                原始数据（CC-CEDICT.gz、Unihan.zip；不入库）
+tests/                   测试约 5300 行
   test_engine.cpp     词库 / 候选 / 整句 / 用户词 / 跨进程保留  326 项
+  test_userdict.cpp   flags / 跨进程合并 / 热重载 / 锁 / 语音上文  61 项
   test_key_safety.cpp 按键安全阀 / Test-Down / 小键盘         149 项
   test_ai.cpp         AI 重排（含覆盖度安全阀回归）            19 项
   test_candwin.cpp    候选窗离屏渲染                          22 项
   test_lang_bar.cpp   语言栏                              12 项
   test_syllable.cpp   音节与切分（可执行文件叫 mo_test）      73 项
+  test_tools.py       Python 工具 10 项（含跨语言锁 / WAL 恢复）
+  YY.Core.Tests       C# 语音逻辑 91 项
+  data/regression.tsv 95 条高频词基线
+docs/                    ARCHITECTURE / INSTALL / STATUS / 本记录
 ```
 
 > 注意 `test_syllable.cpp` 编译出来的可执行文件是 `mo_test`，

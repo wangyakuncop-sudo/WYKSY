@@ -127,8 +127,9 @@ public static class HotwordList
             var text = string.Join("\n", picked) + "\n";
             if (File.Exists(outPath))
             {
-                // 内容没变时不重写：mtime 不变，本地识别器就不会白重载一次模型。
-                // 但仍把 mtime 刷新到当前，表示这份内容已经检查过（IsStale 不会再触发）。
+                // 内容没变时不重写，只把 mtime 刷新到当前，表示这份内容已经检查过
+                // （IsStale 不会再触发）。注意识别器用 mtime+size 判变化，指纹仍会变；
+                // 重载由 YY 在识别器空闲时预重建，避免拖到下一次录音。
                 if (File.ReadAllText(outPath) == text)
                 {
                     try { File.SetLastWriteTimeUtc(outPath, DateTime.UtcNow); } catch { }
