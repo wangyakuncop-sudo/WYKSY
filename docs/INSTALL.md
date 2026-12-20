@@ -1,6 +1,6 @@
-# Mo 输入法 —— 安装与排障
+# 语脉 —— 安装与排障
 
-> 最后更新：2026-12-11
+> 最后更新：2026-12-19（当前仓库 v10；文中 vNN 为通用占位或历史版本）
 
 这份文档只说**怎么装、装完不生效怎么办**。
 原理和代码结构见 `ARCHITECTURE.md`，功能现状见 `STATUS.md`。
@@ -12,11 +12,11 @@
 ### 最短路径
 
 ```
-双击 E:\MoIME\install_vNN.bat
+双击 E:\WYKSY\install_vNN.bat
 UAC 弹窗点「是」
 装完看它打印的进程清单
 重启清单里「挂的不是最新版本」的每个应用
-新开一个记事本，Win+Space 切到「Mo 输入法」，打字
+新开一个记事本，Win+Space 切到「语脉」，打字
 ```
 
 就这样。下面都是细节和排障。
@@ -36,7 +36,7 @@ UAC 弹窗点「是」
 
 ```
   OK: DllRegisterServer returned S_OK
-  注册表指向：E:\MoIME\build\mo_ime_v36.dll
+  注册表指向：E:\WYKSY\build\mo_ime_v10.dll
   CLSID -> DLL OK
   TIP entry OK
 ```
@@ -79,16 +79,16 @@ msedge           -> mo_ime_v32.dll
 ### 怎么查
 
 ```
-E:\MoIME\build\mo_reg.exe list v36
+E:\WYKSY\build\mo_reg.exe list v10
 ```
 
 **后面的版本号要换成你实际装的**。给了版本号它会直接告诉你哪些进程挂的是旧版本：
 
 ```
 === 正在加载 mo_ime*.dll 的进程 ===
-  WINWORD.EXE        -> E:\MoIME\build\mo_ime_v36.dll
-  WorkBuddy-app.exe  -> E:\MoIME\build\mo_ime_v36.dll
-  explorer.exe       -> E:\MoIME\build\mo_ime_v24.dll
+  WINWORD.EXE        -> E:\WYKSY\build\mo_ime_v10.dll
+  WorkBuddy-app.exe  -> E:\WYKSY\build\mo_ime_v10.dll
+  explorer.exe       -> E:\WYKSY\build\mo_ime_v24.dll
 
   其中 1 个挂的不是最新版本 —— 这些应用必须重启才会用上新 DLL。
 ```
@@ -96,7 +96,7 @@ E:\MoIME\build\mo_reg.exe list v36
 **不带版本号就只列清单、不判新旧**：
 
 ```
-E:\MoIME\build\mo_reg.exe list
+E:\WYKSY\build\mo_reg.exe list
 ```
 
 `install_vNN.bat` 会自动把版本号传进去，所以装完那一步的输出是准的。
@@ -117,7 +117,7 @@ E:\MoIME\build\mo_reg.exe list
 搜运行时日志里的诊断行。比如 v32 加了 `caret_rect: target=`：
 
 ```
-grep -c "caret_rect: target=" E:\MoIME\build\mo_ime.log
+grep -c "caret_rect: target=" E:\WYKSY\build\mo_ime.log
 ```
 
 **结果是 0** 就说明 v32 压根没跑过，不用再查代码了。
@@ -179,13 +179,13 @@ rem 新写法（不闪）
 
 ## 五、运行时日志
 
-位置：`E:\MoIME\build\mo_ime.log`（DLL 同目录）
+位置：`E:\WYKSY\build\mo_ime.log`（DLL 同目录）
 
 ### 正常启动应该看到
 
 ```
-load_dict E:\MoIME\build\mo.mo: OK (7887 entries)
-load_dict E:\MoIME\build\word.mo: OK (393419 entries)
+load_dict E:\WYKSY\build\mo.mo: OK (7887 entries)
+load_dict E:\WYKSY\build\word.mo: OK (393419 entries)
 seed: 34 entries                      ← 有这行才说明 seed 生效
 user_dict: loaded ...\user.mo         ← 首次运行会显示 not found
 lexicon ready: 401343 entries
@@ -220,7 +220,7 @@ candwin: n=20 size=350x69 at=(518,229) pre='jin tian' first='今天'
 
 | 场景 | 工具 |
 |---|---|
-| 确认系统认不认得「Mo 输入法」 | `build\mo_enum_ime.exe` |
+| 确认系统认不认得「语脉」 | `build\mo_enum_ime.exe` |
 | 查 compartment / 前台文档 / DLL 加载情况 | `build\mo_diag_state.exe` |
 | 不注册就验证 COM 链路 | `build\mo_selftest.exe` |
 | 查哪些进程占用 DLL | `build\mo_reg.exe list` |
@@ -244,7 +244,7 @@ mo_cli.exe --sentence jintiantianqi # 整句（generate_sentence）
 ### 只卸载
 
 ```
-build\mo_reg.exe unregister E:\MoIME\build\mo_ime_vNN.dll
+build\mo_reg.exe unregister E:\WYKSY\build\mo_ime_vNN.dll
 ```
 
 ### 系统状态异常时彻底清理

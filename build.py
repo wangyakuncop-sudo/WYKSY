@@ -17,10 +17,14 @@
 
 用法
 ----
-    python build.py              # 版本号自动 +1
+    python build.py              # 版本号自动 +1，默认 Release 构建
     python build.py --ver 63     # 指定版本号
     python build.py --clean      # 先全量清理再编（慢，但最保险）
+    python build.py --debug      # 用 Debug 构建（默认 Release）
     python build.py --no-install # 不生成安装脚本
+
+自动版本号同时参考 build/mo_ime_vNN.dll 和根目录 install_vNN.bat，
+干净克隆也不会从 v1 重来而覆盖已跟踪的安装脚本。
 
 退出码非 0 表示有问题，调用方（人或 agent）必须当失败处理。
 """
@@ -144,18 +148,27 @@ def build_env():
 # ---------------------------------------------------------------- 版本号
 
 def next_version():
-    """扫描 build/ 下已有的 mo_ime_vNN.dll，取最大 +1。"""
+    """扫描已有版本号（build/ 的 mo_ime_vNN.dll 与根目录 install_vNN.bat），取最大 +1。
+
+    不能只看 build/：干净克隆没有构建产物，否则会从 v1 重新开始并覆盖
+    已被版本库跟踪的 install_v1.bat。两个来源取最大可保证单调递增。
+    """
     best = 0
-    for f in glob.glob(os.path.join(BUILD, "mo_ime_v*.dll")):
-        m = re.search(r"mo_ime_v(\d+)\.dll$", os.path.basename(f))
-        if m:
-            best = max(best, int(m.group(1)))
+    patterns = [
+        (os.path.join(BUILD, "mo_ime_v*.dll"), r"mo_ime_v(\d+)\.dll$"),
+        (os.path.join(ROOT, "install_v*.bat"), r"install_v(\d+)\.bat$"),
+    ]
+    for pattern, rx in patterns:
+        for f in glob.glob(pattern):
+            m = re.search(rx, os.path.basename(f))
+            if m:
+                best = max(best, int(m.group(1)))
     return best + 1
 
 
 # ---------------------------------------------------------------- 构建
 
-def run_build(cmake, env, out_name, clean):
+def run_build(cmake, env, out_name, clean, debug=False):
     # Ninja 生成器下 CMake 默认找不到 MSVC 的 cl.exe（它不在 PATH 上）。
     # 必须显式给出 cl.exe 路径 —— 值取自 MoIME 原来那份 CMakeCache。
     cl = os.path.join(find_vs(), "bin", "Hostx64", "x64", "cl.exe")
@@ -163,10 +176,15 @@ def run_build(cmake, env, out_name, clean):
     sdk_inc = find_sdk()
     sdk_ver = os.path.basename(os.path.normpath(sdk_inc)) if sdk_inc else ""
     sdk_bin = os.path.join(os.path.dirname(os.path.dirname(sdk_inc)), "bin", sdk_ver, "x64")
+    # 显式指定构建类型：CMakeCache 里的旧值（可能来自一次调试构建）不会
+    # 被 CMakeLists 的 if(NOT CMAKE_BUILD_TYPE) 覆盖 —— 这会让默认发布版
+    # 悄悄变成 20MB 的 Debug DLL，且编译优化全部关闭。
+    build_type = "Debug" if debug else "Release"
     args = [cmake, "-S", ROOT, "-B", BUILD, "-G", "Ninja",
             "-DCMAKE_C_COMPILER=" + cl, "-DCMAKE_CXX_COMPILER=" + cl,
             "-DCMAKE_MT=" + os.path.join(sdk_bin, "mt.exe").replace("\\", "/"),
             "-DCMAKE_RC_COMPILER=" + os.path.join(sdk_bin, "rc.exe").replace("\\", "/"),
+            "-DCMAKE_BUILD_TYPE=" + build_type,
             "-DMO_IME_OUT=" + out_name]
     log("\n[1/5] 配置 " + out_name)
     r = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -444,15 +462,15 @@ pause
 def run_tests(env):
     log("\n[测试]")
     total = fail = 0
-    tests = ["mo_test", "mo_engine_test", "mo_key_safety", "mo_candwin_test",
-             "mo_ai_test", "mo_lang_bar_test"]
+    tests = ["mo_test", "mo_engine_test", "mo_userdict_test", "mo_selftest", "mo_key_safety",
+             "mo_candwin_test", "mo_ai_test", "mo_lang_bar_test"]
     for t in tests:
         exe = os.path.join(BUILD, t + ".exe")
         if not os.path.exists(exe):
             continue
         try:
             r = subprocess.run([exe], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=120, stdin=subprocess.DEVNULL)
+                               timeout=120, stdin=subprocess.DEVNULL, cwd=BUILD)
         except subprocess.TimeoutExpired:
             log("  %-18s 超时" % t)
             fail += 1
@@ -463,8 +481,40 @@ def run_tests(env):
         n = int(m.group(1)) if m else 0
         bad = int(f.group(1)) if f else 0
         total += n
-        fail += bad
-        log("  %-18s %3d 项  %d 失败" % (t, n, bad))
+        # 进程异常退出 / 没打出汇总行时 r.returncode != 0，必须算失败；
+        # 否则测试崩了、正则没匹配到，合计 0 失败会被误报成全绿。
+        fail += max(bad, 1 if r.returncode != 0 else 0)
+        if r.returncode != 0:
+            log("  %-18s 进程退出码 %d" % (t, r.returncode))
+            if not m or bad == 0:
+                log("  " + out[-800:].replace("\n", "\n  "))
+        skip_lines = [line.strip() for line in out.splitlines() if "跳过" in line]
+        summary = "  %-18s %3d 项  %d 失败" % (t, n, max(bad, 1 if r.returncode != 0 else 0))
+        if skip_lines:
+            summary += "（%d 处跳过）" % len(skip_lines)
+        log(summary)
+        for line in list(dict.fromkeys(skip_lines))[:5]:
+            log("      " + line)
+
+    # 工具脚本（Python）自测：flags 保留、幂等、损坏保护、--since。
+    tool_test = os.path.join(ROOT, "tests", "test_tools.py")
+    if os.path.exists(tool_test):
+        try:
+            r = subprocess.run([sys.executable, tool_test], env=env, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=240, cwd=ROOT)
+            out = (r.stdout or "") + (r.stderr or "")
+            m = re.search(r"(\d+) 项检查", out)
+            f = re.search(r"(\d+) 项失败", out)
+            n = int(m.group(1)) if m else 0
+            bad = int(f.group(1)) if f else 0
+            total += n
+            fail += max(bad, 1 if r.returncode != 0 else 0)
+            log("  %-18s %3d 项  %d 失败" % ("tools", n, max(bad, 1 if r.returncode != 0 else 0)))
+            if r.returncode != 0 and not bad:
+                log("  " + out[-800:].replace("\n", "\n  "))
+        except subprocess.TimeoutExpired:
+            log("  %-18s 超时" % "tools")
+            fail += 1
 
     if fail:
         die("测试失败 %d 项" % fail)
@@ -474,9 +524,19 @@ def run_tests(env):
 # ---------------------------------------------------------------- main
 
 def main():
+    # 子进程输出按 UTF-8 解码失败时会产生 U+FFFD；部分控制台是 GBK，
+    # 直接 print 会抛 UnicodeEncodeError 把真正的编译错误盖住。这里只把
+    # 编码错误降级成替换字符，不改变正常中文显示。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, OSError):
+            pass
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--ver", type=int, default=None, help="版本号，默认自动 +1")
     ap.add_argument("--clean", action="store_true", help="先全量清理再编")
+    ap.add_argument("--debug", action="store_true", help="使用 Debug 构建（默认 Release）")
     ap.add_argument("--no-install", action="store_true", help="不生成安装脚本")
     ap.add_argument("--skip-tests", action="store_true")
     args = ap.parse_args()
@@ -496,7 +556,7 @@ def main():
     # 关键：快照必须在编译前拍。obj 的 mtime 用来判断「这次有没有重编」，
     # 编译后再拍就永远等于当前值，判据失效。
     before = snapshot_sources()
-    compiled = run_build(cmake, env, out_name, args.clean)
+    compiled = run_build(cmake, env, out_name, args.clean, debug=args.debug)
     verify_objects(compiled, before)
     verify_dll(out_name)
 

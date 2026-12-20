@@ -58,7 +58,7 @@ internal static class LocalAsrCommand
         Console.WriteLine("模型目录：" + dir);
         Console.WriteLine($"音频：{pcm.SampleRate} Hz / {pcm.DurationMs} ms / {pcm.Pcm16.Length} 字节");
 
-        using var asr = new SherpaStreamingAsr();
+        using var asr = new SherpaStreamingAsr(HotwordList.Build());
 
         var warm = Stopwatch.StartNew();
         var ready = asr.WarmUpAsync().GetAwaiter().GetResult();

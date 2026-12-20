@@ -35,6 +35,8 @@ import struct
 import subprocess
 import sys
 
+import mo_dict_io
+
 MAGIC = b"MOLX"
 VERSION = 1
 
@@ -115,75 +117,6 @@ def analyse(rows, min_hits, min_ratio):
     return out
 
 
-def read_user_mo(path):
-    """读现有 user.mo，返回 {(word, tuple(py)): weight}。没有文件返回空。"""
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, "rb") as f:
-            data = f.read()
-    except OSError:
-        return {}
-
-    if len(data) < 12 or data[:4] != MAGIC:
-        return {}
-    ver, n = struct.unpack_from("<II", data, 4)
-    if ver != VERSION:
-        return {}
-
-    off = 12
-    out = {}
-    for _ in range(n):
-        if off + 4 > len(data):
-            break
-        (wl,) = struct.unpack_from("<I", data, off)
-        off += 4
-        word = data[off:off + wl].decode("utf-8", "replace")
-        off += wl
-        if off + 4 > len(data):
-            break
-        (pn,) = struct.unpack_from("<I", data, off)
-        off += 4
-        pys = []
-        for _ in range(pn):
-            if off + 4 > len(data):
-                break
-            (sl,) = struct.unpack_from("<I", data, off)
-            off += 4
-            pys.append(data[off:off + sl].decode("utf-8", "replace"))
-            off += sl
-        if off + 9 > len(data):
-            break
-        (weight,) = struct.unpack_from("<d", data, off)
-        off += 8
-        off += 1   # user 标志
-        out[(word, tuple(pys))] = weight
-    return out
-
-
-def write_user_mo(path, entries):
-    """按 Lexicon::save_user 的格式写。entries 是 {(word, py_tuple): weight}。"""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    buf = bytearray()
-    buf += MAGIC
-    buf += struct.pack("<II", VERSION, len(entries))
-    for (word, pys), weight in entries.items():
-        wb = word.encode("utf-8")
-        buf += struct.pack("<I", len(wb))
-        buf += wb
-        buf += struct.pack("<I", len(pys))
-        for py in pys:
-            pb = py.encode("utf-8")
-            buf += struct.pack("<I", len(pb))
-            buf += pb
-        buf += struct.pack("<d", float(weight))
-        buf += b"\x01"
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(buf)
-    os.replace(tmp, path)     # 原子替换，避免写坏正在用的文件
-
-
 def find_cli():
     """找 mo_cli.exe。先看脚本同级 build/，再看 PATH。"""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -253,41 +186,73 @@ def main():
         return 0
 
     uf = args.out or user_dict_path()
-    existing = read_user_mo(uf)
-    print("\n现有个人词库 %s：%d 条" % (uf, len(existing)))
+    if not uf:
+        print("错误: 取不到 APPDATA / --out，无法定位 user.mo")
+        return 1
+
+    # 先无锁预览一次（只为决定哪些词需要切分拼音、以及让报告里能看到
+    # 现有条数）。真正写盘在锁内重新读最新文件。
+    try:
+        preview = mo_dict_io.read_user_mo(uf)
+    except ValueError as e:
+        print("\n错误: %s 损坏或不是 MOLX v1：%s" % (uf, e))
+        print("  为防止把现有词库覆盖成空，本次不写入。")
+        return 1
+    print("\n现有个人词库 %s：%d 条" % (uf, len(preview)))
+
+    # 音节切分必须用 mo_cli；不要放在 user.mo 锁里执行（它要启动进程、
+    # 加载词库，可能几十到几百毫秒，会挡住输入法的学习落盘）。
+    segs_by_text = {}
+    for py, text, w, hits, tot in picks:
+        segs = segments_of(py)
+        han = sum(1 for ch in text if '\u4e00' <= ch <= '\u9fff')
+        if segs and len(segs) == han:
+            segs_by_text[text] = tuple(segs)
 
     added = updated = 0
-    for py, text, w, hits, tot in picks:
-        # 已有同名词条：直接提权
-        hit = None
-        for (word, pys), ow in existing.items():
-            if word == text:
-                hit = (word, pys)
-                break
-        if hit is not None:
-            if w > existing[hit]:
-                existing[hit] = w
-                updated += 1
-            continue
+    try:
+        with mo_dict_io.lock_user_mo(uf):
+            try:
+                existing = mo_dict_io.read_user_mo(uf)
+            except ValueError as e:
+                print("\n错误: %s 损坏或不是 MOLX v1：%s" % (uf, e))
+                print("  为防止把现有词库覆盖成空，本次不写入。")
+                return 1
+            for py, text, w, hits, tot in picks:
+                hit = None
+                for (word, pys), e in existing.items():
+                    if word == text:
+                        hit = (word, pys)
+                        break
+                if hit is not None:
+                    e = existing[hit]
+                    if w > e.weight:
+                        e.weight = w
+                        e.touched = True
+                        updated += 1
+                    continue
 
-        # 没有：用 mo_cli --segs 切分后新增。
-        #
-        # 音节切分不能自己猜 —— 一个拼音串有多种切法（hunan 可以是
-        # hu+nan 或 hun+an），切错就建了个打不出来的词条。
-        # mo_cli 和输入法引擎用的是同一份切分表，切出来的才可信。
-        segs = segments_of(py)
-        # 音节数必须和汉字数对上，否则这个词条的拼音是错的
-        han = sum(1 for ch in text if '\u4e00' <= ch <= '\u9fff')
-        if not segs or len(segs) != han:
-            print("  跳过 %s（切分 %s 与 %d 个汉字不匹配）"
-                  % (text, " ".join(segs) if segs else "失败", han))
-            continue
-        existing[(text, tuple(segs))] = w
-        added += 1
+                segs = segs_by_text.get(text)
+                han = sum(1 for ch in text if '\u4e00' <= ch <= '\u9fff')
+                if not segs or len(segs) != han:
+                    print("  跳过 %s（切分 %s 与 %d 个汉字不匹配）"
+                          % (text, " ".join(segs) if segs else "失败", han))
+                    continue
+                existing[(text, tuple(segs))] = mo_dict_io.Entry(
+                    text, segs, w, user=True, touched=False)
+                added += 1
 
-    write_user_mo(uf, existing)
+            if added or updated:
+                mo_dict_io.write_user_mo(uf, existing)
+    except OSError as e:
+        print("\n错误: 锁定/写入 %s 失败：%s" % (uf, e))
+        return 1
+
     print("  更新 %d 条，新增 %d 条" % (updated, added))
-    print("完成：%s" % uf)
+    if added or updated:
+        print("完成：%s" % uf)
+    else:
+        print("没有需要更新的词（幂等）")
     return 0
 
 

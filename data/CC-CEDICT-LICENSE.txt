@@ -14,8 +14,12 @@
 许可: Creative Commons Attribution-ShareAlike 4.0 International
       https://creativecommons.org/licenses/by-sa/4.0/
 
-本项目的词库文件 data/word.tsv 与 data/mo.dict 由 CC-CEDICT 派生，
-同样以 CC BY-SA 4.0 发布。
+本文件说明 data/word.tsv / data/mo.dict 中来自 CC-CEDICT 的部分；该部分
+依 CC BY-SA 4.0 分发，并应保留本文件与 CC-CEDICT 来源说明。
 
-署名要求：使用或再分发本词库时，必须保留本文件与 CC-CEDICT 来源说明。
-传染性：基于本词库的修改版必须同样以 CC BY-SA 4.0 发布。
+注意：当前 word.tsv 还合并了白霜（gaboolic/rime-frost，GPL-3.0）词条。
+因此该文件**不能**视为整份词库的完整许可声明；GPL-3.0 全文见
+LICENSES/GPL-3.0.txt，组件归属见 THIRD_PARTY_NOTICES.md。
+
+署名要求：使用或再分发 CC-CEDICT 部分时，必须保留本文件与 CC-CEDICT 来源说明。
+传染性：基于 CC-CEDICT 部分的修改版必须同样以 CC BY-SA 4.0 发布。

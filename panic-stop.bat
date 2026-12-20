@@ -30,7 +30,7 @@ reg delete "HKCU\SOFTWARE\Microsoft\CTF\SortOrder\AssemblyItem\0x00000804\{34745
 reg delete "HKLM\SOFTWARE\WOW6432Node\Classes\CLSID\%CLSID%" /f >nul 2>&1
 echo   done
 
-echo [2/4] Killing processes that loaded mo_ime_final.dll...
+echo [2/4] Killing processes that loaded mo_ime*.dll...
 rem Only the IME surfaces matter: ctfmon hosts the input framework, explorer
 rem hosts the shell. Others (browsers) will just drop the module on exit.
 for %%P in (ctfmon.exe explorer.exe) do (
@@ -49,7 +49,7 @@ reg query "HKLM\SOFTWARE\Classes\CLSID\%CLSID%" >nul 2>&1
 if %errorlevel% equ 0 ( echo   CLSID: STILL EXISTS - report this ) else ( echo   CLSID: cleared )
 
 echo [4/4] Checking loaded modules...
-powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Modules.ModuleName -eq 'mo_ime_final.dll' }; if ($p) { Write-Host '  still loaded by:' ($p.Name -join ', ') } else { Write-Host '  no process loads mo_ime_final.dll' }"
+powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Modules.ModuleName -like 'mo_ime*.dll' }; if ($p) { Write-Host '  still loaded by:' ($p.Name -join ', ') } else { Write-Host '  no process loads mo_ime*.dll' }"
 
 echo.
 echo ============================================

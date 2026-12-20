@@ -16,6 +16,12 @@
 
 namespace mo::ai {
 
+// CMake 会把项目内的 models/suzu 作为构建期路径注入。
+// 单独编译这个文件时回退到仓库默认位置，避免加载旧的外部 SRF 目录。
+#ifndef MO_AI_MODEL_DIR
+#define MO_AI_MODEL_DIR "E:/WYKSY/models/suzu"
+#endif
+
 namespace {
 
 // 候选 → SRF Cand。src 记原下标，业务层可能新造候选（src = -1），
@@ -80,7 +86,32 @@ std::vector<suzu::logic::Cand> to_logic(const std::vector<engine::Candidate> & i
 bool rerank_enabled() {
     if (const char * off = std::getenv("MO_NO_RERANK"); off && off[0] == '1') return false;
     if (const char * on = std::getenv("MO_RERANK"); on && on[0] == '1') return true;
-    return mo::config::get_bool("ai_rerank", false);
+    // v4 起默认开启：TSF 同进程上文已接通（v112 真机验证），
+    // 用户仍可在 settings.ini 写 ai_rerank=0 关闭。
+    return mo::config::get_bool("ai_rerank", true);
+}
+
+std::vector<engine::Candidate> guard_top_coverage(
+    const std::vector<engine::Candidate> & original,
+    std::vector<engine::Candidate> ranked) {
+    if (original.empty() || ranked.empty()) return ranked;
+    if (ranked.front().consume >= original.front().consume) return ranked;
+
+    const engine::Candidate & old = original.front();
+    bool moved = false;
+    for (size_t i = 1; i < ranked.size(); i++) {
+        if (ranked[i].text == old.text && ranked[i].consume == old.consume) {
+            engine::Candidate keep = ranked[i];
+            ranked.erase(ranked.begin() + i);
+            ranked.insert(ranked.begin(), keep);
+            moved = true;
+            break;
+        }
+    }
+    if (!moved) ranked.insert(ranked.begin(), old);
+    if (std::getenv("MO_TRACE_RERANK"))
+        std::fprintf(stderr, "[guard] 覆盖度退回：%s\n", old.text.c_str());
+    return ranked;
 }
 
 std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candidate> & in,
@@ -90,31 +121,14 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     // 一次构造 + 一次 filter 初始化是实打实的。
     if (in.size() < 2) return in;
 
-    // 默认关。
+    // AI 重排默认开启。
     //
-    // 实测（10 个常用词 + 不相关上文「他的成绩很优秀」）：
-    //   duibuqi→其  meiguanxi→喜  nihaoma→吗  zaijian→按   ← 4/10 改错
+    // v107-v112 的返工确认了关键前提：必须读宿主（TSF 同进程）光标前的真实
+    // 上文；没有上文时模型会把「对不起」改成「其」、把「再见」改成「按」。
+    // 现在有上文后由 settings.ini / 环境变量控制，便于用户关闭误排。
     //
-    // 换成连贯上文（「我想对你说」+ duibuqi、「明天要上班」+ zaijian）
-    // 则全部正确 —— 但那种情况下结果和「不重排」完全一致，也就是
-    // **收益没能测出来**。
-    //
-    // 收益不明确、代价明确（最坏情况 4/10 被打坏），所以默认不开。
-    //
-    // 根因不在映射，在候选池构成：duibuqi 里 end==7 的候选共 87 条，
-    // 2 个整词被 85 个只覆盖末音节 qi 的单字包围，截前 10 个时整词
-    // 只占 2 席，模型在同一截断窗口里比分数对整词不利。
-    // 这不是调 lam / gate 能修的，是候选分组本身的问题。
-    //
-    // MO_RERANK=1 打开（用于继续调优）；MO_NO_RERANK=1 强制关（优先级更高）。
-    // 开关从 settings.ini 读（ai_rerank），环境变量只作开发期的强制覆盖。
-    //
-    // 为什么必须改成文件：输入法 DLL 被 TSF 加载进每个应用进程，那些进程
-    // 的环境变量是应用启动时继承的 —— 用户不可能为「记事本」「浏览器」
-    // 逐个设置 MO_RERANK。所以环境变量这条路**对真实用户完全无效**，
-    // 写了等于没写。
-    //
-    // 优先级：MO_NO_RERANK=1（强制关，调试用） > settings.ini > 默认关。
+    // 开关优先级：MO_NO_RERANK=1（强制关，调试用） > MO_RERANK=1（强制开）
+    // > settings.ini 的 ai_rerank > 默认开。
     if (!rerank_enabled()) return in;
 
     Session s;
@@ -155,8 +169,11 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     {
         const char * mp = std::getenv("MO_MODEL_PATH");
         const char * vp = std::getenv("MO_VOCAB_PATH");
-        const std::string model_path = mp && *mp ? mp : "E:/SRF/model/suzu.gguf";
-        const std::string vocab_path = vp && *vp ? vp : "E:/SRF/model/suzu.vocab.txt";
+        const std::string local_model_dir = MO_AI_MODEL_DIR;
+        const std::string model_path =
+            mp && *mp ? mp : local_model_dir + "/suzu.gguf";
+        const std::string vocab_path =
+            vp && *vp ? vp : local_model_dir + "/suzu.vocab.txt";
         auto & holder = EngineHolder::instance();
         model_ok = holder.ensure(model_path, vocab_path, 40);
         if (model_ok) {
@@ -267,7 +284,7 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     // 真发生了就退回原顺序，宁可排序差也不能没候选。
     if (out.empty()) return in;
 
-    // ---- 安全阀：没打过分的不许挤掉打过分的 ----
+    // 安全阀：没打过分的不许挤掉打过分的。
     //
     // 实测 10 个常用词里 4 个被改错（上文「他的成绩很优秀」）：
     //
@@ -286,6 +303,10 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     //
     // 兜底判据：**没被模型看过的东西，不该因为模型而掉位次。**
     // 两侧都有分才允许互换。st.rerank->scores 是业务层这一轮的真实分表。
+    //
+    // 覆盖度安全阀（guard_top_coverage）在下面单独处理：模型有分也可能把
+    // 单字提上来，这里只防「没分却换位」。
+    out = guard_top_coverage(in, std::move(out));
     if (st.rerank && !st.rerank->scores.empty()) {
         auto has_score = [&](const std::string & t) {
             const auto it = st.rerank->scores.find(t);

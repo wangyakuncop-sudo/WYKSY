@@ -4,9 +4,9 @@
 // 同一 key 下挂多个候选词（多音字、同音词）。查询时按音节序列逐段下探，
 // 天然支持前缀匹配（打一半就能出候选）。
 //
-// 存储格式（M2 做正式版）：
-//   magic "MOLX" | version | entry_count | entries[] | index[]
-// 现在先用内存 vector，等 M2 换 mmap 格式。
+// 存储格式（MOLX v1，已实现）：
+//   magic "MOLX" | version | entry_count | entries[]（无独立索引区）
+// 当前加载时整文件读入内存并重建前缀树，尚未使用 mmap；性能权衡见 ARCHITECTURE。
 #pragma once
 
 #include <memory>
@@ -58,7 +58,11 @@ public:
 
     // 加载内存里的词条（测试与小词库用）
     void load(std::vector<Entry> entries);
-    // 从自有二进制格式加载（M2 实现）
+    // 只读取 .mo 词条到内存，不建前缀树/索引。
+    // 多份词库需要先合并去重、最后只建一次树时用它，避免为每份临时库
+    // 各建一棵 39 万词的前缀树再把它们丢掉。
+    static bool read_file_entries(const std::string & path, std::vector<Entry> & out);
+    // 从自有二进制格式加载（读完替换当前词库并 rebuild）
     bool load_file(const std::string & path);
     bool save_file(const std::string & path) const;
 
@@ -90,6 +94,37 @@ public:
 
     // 用户词：追加并立即可查
     void add_user(const Entry & e);
+
+    // ---- 用户层基线（跨进程合并 / 热重载用）----
+    //
+    // 基线 = **上一次从 user.mo 读到（或合并写回）的词条**，不是当前内存里的
+    // 全部用户词。保存时用「当前 - 基线」算增量，再叠加到磁盘上的最新版本：
+    // 别的输入法进程、语音同步工具在两次保存之间写的词不会被覆盖。
+    //
+    // 用「词 + 读音」做键：同词不同音（行 xing / hang）是两条独立词条，
+    // 只按词合并会把两个读音的权重搅在一起。
+    static std::string user_entry_key(const Entry & e);
+    const std::unordered_map<std::string, Entry> & user_baseline() const { return user_base_; }
+    // 用给定词条重建基线（load_user 成功时自动做；热重载后用磁盘内容重建）
+    void set_user_baseline(std::vector<Entry> entries);
+    // 用当前内存里的 user/touched 词条重建基线（工具用）
+    void snapshot_user_baseline();
+    // 把磁盘上的用户词条反映进内存：同词同音覆盖权重/标志，没有的追加。
+    // 不改变基线（调用方随后 set_user_baseline）。
+    void apply_user_entries(const std::vector<Entry> & entries);
+    // 磁盘上已经删掉的用户词：清掉内存条目的 user/touched 标记，
+    // 这样下一次保存不会又把它写回去（重建前进程里仍可继续用）。
+    void forget_user_entry(const std::string & word, const std::vector<std::string> & py);
+
+    // 本次自基线以来累积的「学习增量」（bump 调用产生），键同 user_entry_key。
+    // 保存时叠加到磁盘最新权重；热重载后重新加回内存，避免未落盘的增量
+    // 被磁盘版本覆盖。
+    const std::unordered_map<std::string, double> & pending_weight_delta() const {
+        return pending_delta_;
+    }
+    void clear_pending_weight_delta() { pending_delta_.clear(); }
+    // 把一个增量直接加到指定键对应的内存词条（不加标志、不重复记 pending）。
+    void add_delta_to_key(const std::string & key, double delta);
 
     // 只存用户词（不含基础词库）。用户词库很小，每次学习后整体重写即可。
     // 与 save_file 的区别：save_file 存全部词条（含 27044 条基础字），
@@ -141,6 +176,11 @@ private:
     mutable std::unordered_map<std::string, std::vector<std::string>> fuzzy_cache_;
     mutable size_t last_abbrev_visits_ = 0;
     std::unordered_set<std::string> syllable_set_;   // 词库里实际出现的音节
+    // 用户层基线，键见 user_entry_key。只在用户词加载/保存/热重载时变化，
+    // 不参与候选查询，所以不产生任何热路径开销。
+    std::unordered_map<std::string, Entry> user_base_;
+    // 未落盘的学习增量：bump 累加，保存成功后清空。
+    std::unordered_map<std::string, double> pending_delta_;
     void rebuild();
     // 传下标而不是指针：deque 的迭代器/指针不能跨容器相减，
     // id 只能由调用方给出。

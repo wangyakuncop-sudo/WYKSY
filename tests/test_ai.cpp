@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "ai/cand_bridge.h"
 #include "ai/mo_backend.h"
 #include "engine/lexicon.h"
 #include "engine/seed.h"
@@ -154,6 +155,36 @@ static void test_context() {
     std::printf("  上文驱动重排，首项: %s\n", out.empty() ? "(空)" : out[0].text.c_str());
 }
 
+static engine::Candidate mk_engine_cand(const char * text, size_t consume) {
+    engine::Candidate c;
+    c.text = text;
+    c.consume = consume;
+    return c;
+}
+
+// 回归：输入 cikuyouhua 时，模型上文中只有「今天天气」会把单字「啊」
+// 提到首位，把完整候选「词库优化」挤到最后（按空格只上屏一个字）。
+static void test_top_coverage_guard() {
+    std::vector<engine::Candidate> orig = {
+        mk_engine_cand("词库优化", 4),
+        mk_engine_cand("优化", 2),
+        mk_engine_cand("词库", 2),
+        mk_engine_cand("啊", 1),
+    };
+    // 模型重排成：啊 / 词库 / 优化 / 词库优化
+    std::vector<engine::Candidate> ranked = {orig[3], orig[2], orig[1], orig[0]};
+    auto out = ai::guard_top_coverage(orig, ranked);
+    CHECK(out.front().text == "词库优化");
+    CHECK(out.front().consume == 4);
+
+    // 同覆盖度的不同整句候选允许模型换首位。
+    auto same = orig[0];
+    same.text = "另一个整句";
+    ranked = {same, orig[0], orig[1]};
+    out = ai::guard_top_coverage(orig, ranked);
+    CHECK(out.front().text == "另一个整句");
+}
+
 int main() {
     test_config();
     test_host_basics();
@@ -161,6 +192,7 @@ int main() {
     test_rerank_with_fake_model();
     test_host_query();
     test_context();
+    test_top_coverage_guard();
     std::printf("\n%d 项检查, %d 项失败\n", g_check, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -5,7 +5,7 @@
 // 业务层等于空转** —— 想要它的排序，就必须真把模型接上。
 //
 // 模型：Suzu-UER6-PG200（52.8MB，Q8_0，6 层轻量版），
-// 文件放 E:/SRF/model/suzu.gguf + suzu.vocab.txt。
+// 文件随项目放在 models/suzu/suzu.gguf + suzu.vocab.txt。
 // 换 12 层高精度版（Suzu-UER12-PG100，98.2MB）只换这两个文件即可，
 // 但必须**同时**换配套词表 —— 两个模型的词表不同。
 //

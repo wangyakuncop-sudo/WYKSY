@@ -49,6 +49,8 @@ import re
 import struct
 import sys
 
+import mo_dict_io
+
 MAGIC = b"MOLX"
 VERSION = 1
 
@@ -60,9 +62,15 @@ VERSION = 1
 #   BASE          每次说到的词 +这个
 #   MAX_TOTAL     单个词累计上限（防止一段演讲里刷同一个词）
 #   只处理 >= 2 字的词（单字无所谓排序，加权没意义）
-BASE_DELTA = 300.0
-MAX_TOTAL = 3000.0
+#
+# 与打字学习同一尺度：打字一次上屏 +8（text_service.cpp kLearnDelta），
+# 一句「已确认且跨句重复」的语音 ≈ 3 次选词 = +24；上限 30 次 = +240。
+# 旧值 300/3000（≈375 次选词）会让语音长期压过打字证据。
+BASE_DELTA = 24.0
+MAX_TOTAL = 240.0
 MIN_HAN = 2
+# 新建词条的基准权重（与 C++ 学习路径一致：1200 起步），语音信用另加。
+NEW_BASE = 1200.0
 
 
 def user_dict_path():
@@ -88,22 +96,89 @@ def phrases_dir():
     return os.path.join(la, "YY", "phrases") if la else ""
 
 
-def load_voice_lines(path=None):
-    """读 YY 的已确认短语，返回 [(日期, 文本)]。
+def state_path(user_mo_path=None):
+    """已处理信用状态（与 mo_dict_sync.exe 共用同一文件）。
 
-    🔴 数据源从日志换成了 %LOCALAPPDATA%/YY/phrases/YYYY-MM-DD.txt。
+    记录每个词已经计入的语音信用；重复运行最多把信用补到目标值，
+    不会再加一遍。用户词库路径被 --out 改掉时，状态也跟着放旁边。
+    """
+    if user_mo_path:
+        return user_mo_path + ".voice.state"
+    ad = os.environ.get("APPDATA", "")
+    return os.path.join(ad, "MoIME", "voice_sync.state") if ad else ""
 
-    原来读 yy.log 里的 VOICE_TEXT 行，两个问题：
 
-    1. **隐私**：YY 自己有条规矩「口述内容不落明文日志」（见
-       SpeechInput 里写不进窗口那段注释）。那一行是我加的，直接
-       违反了它 —— 而 yy.log 是 8MB 滚动、不加密、任何进程可读。
+def read_state(path):
+    """读状态：返回 ({word: credit}, meta dict)。坏行跳过，不抛。"""
+    credits = {}
+    meta = {}
+    if not path or not os.path.exists(path):
+        return credits, meta
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if line.startswith("#"):
+                    body = line.lstrip("#").strip()
+                    if "=" in body:
+                        k, v = body.split("=", 1)
+                        meta[k.strip()] = v.strip()
+                    continue
+                p = line.split("\t")
+                if len(p) >= 2:
+                    try:
+                        credits[p[0]] = float(p[1])
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return credits, meta
 
-    2. **记错了对象**：日志那行写在**识别完成**处，但识别出来不等于
-       写进了输入框。注入失败时 YY 明确不落地（宁可不插也不插错窗口），
-       那种文本根本没出现在任何地方，却被当成「用户说过」加了权。
 
-    phrases 目录只收**已成功写进输入框**的短语，记录点在注入成功之后。
+def write_state(path, credits, meta=None):
+    """原子写状态。只是状态，不需要加 user.mo 锁以外的锁（调用方已持锁）。"""
+    lines = ["# MoIME voice sync state v1"]
+    for k, v in (meta or {}).items():
+        lines.append("# %s=%s" % (k, v))
+    for word in sorted(credits):
+        lines.append("%s\t%.6f" % (word, credits[word]))
+    mo_dict_io.atomic_write_text(path, "\n".join(lines) + "\n")
+
+
+def parse_since(text):
+    """--since：支持 1d / 12h / 30m，或 YYYY-MM-DD（从当天 00:00 起）。"""
+    s = (text or "").strip().lower()
+    if not s:
+        return None
+    now = datetime.datetime.now()
+    if s[-1:] in ("d", "h", "m"):
+        try:
+            n = int(s[:-1])
+        except ValueError:
+            raise ValueError("--since 格式不对：%s" % text)
+        if n < 0:
+            raise ValueError("--since 不能为负数")
+        if s[-1] == "d":
+            return now - datetime.timedelta(days=n)
+        if s[-1] == "h":
+            return now - datetime.timedelta(hours=n)
+        return now - datetime.timedelta(minutes=n)
+    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(s, fmt)
+        except ValueError:
+            pass
+    raise ValueError("--since 格式不对：%s（例：1d / 12h / 30m / 2026-12-19）" % text)
+
+
+def load_voice_lines(path=None, since=None):
+    """读 YY 的已确认短语，返回 [(日期, 文本)]；since 给出时只取该时间之后。
+
+    数据源是 %LOCALAPPDATA%/YY/phrases/YYYY-MM-DD.txt，一行
+        HH:MM:SS<TAB>文本[<TAB>pid[<TAB>app]]
+    后两列是新增的（只用于拼音 AI 上下文），本脚本读第 2 列文本即可。
+    时间过滤按「文件日期 + 行内时间」得到本地时间，不依赖文件 mtime ——
+    文件复制/同步会改 mtime，行内时间才是真实发生时间。
     """
     d = path or phrases_dir()
     out = []
@@ -114,12 +189,26 @@ def load_voice_lines(path=None):
             continue
         day = name[:-4]
         try:
+            dday = datetime.datetime.strptime(day, "%Y-%m-%d").date()
+        except ValueError:
+            dday = None
+        try:
             with open(os.path.join(d, name), "r", encoding="utf-8", errors="replace") as f:
                 for line in f:
                     parts = line.rstrip("\n").split("\t")
-                    # 格式：HH:MM:SS<TAB>文本
-                    if len(parts) >= 2 and parts[1].strip():
-                        out.append((day, parts[1].strip()))
+                    # 格式：HH:MM:SS<TAB>文本[<TAB>pid[<TAB>app]]
+                    if len(parts) < 2 or not parts[1].strip():
+                        continue
+                    text = parts[1].strip()
+                    if since is not None and dday is not None:
+                        try:
+                            t = datetime.datetime.strptime(parts[0], "%H:%M:%S").time()
+                            when = datetime.datetime.combine(dday, t)
+                            if when < since:
+                                continue
+                        except ValueError:
+                            pass
+                    out.append((day, text))
         except OSError:
             continue
     return out
@@ -177,7 +266,11 @@ def segment_sentence(seg, in_dict):
                 best = cur
             else:
                 # 覆盖多者优先；覆盖相同则词少者优先
-                if cur[0] > best[0] or (cur[0] == best[0] and cur[1] < best[1]):
+                # cur[1] 是「-词数」：同覆盖下词数越少它越大，所以用 >。
+                # 之前写成 <，恰好偏好拆成更多词，把「下午三点」拆成
+                # 「下午」+「三点」；C++ 同步工具按正确规则选整词，两边
+                # 结果会不一致。这里统一成「覆盖最多、词数最少」。
+                if cur[0] > best[0] or (cur[0] == best[0] and cur[1] > best[1]):
                     best = cur
         dp[i] = best
 
@@ -231,70 +324,6 @@ def extract_words(text, in_dict):
             continue
         out.extend(segment_sentence(seg, in_dict))
     return out
-
-
-def read_user_mo(path):
-    if not os.path.exists(path):
-        return {}
-    try:
-        data = open(path, "rb").read()
-    except OSError:
-        return {}
-    if len(data) < 12 or data[:4] != MAGIC:
-        return {}
-    ver, n = struct.unpack_from("<II", data, 4)
-    if ver != VERSION:
-        return {}
-    off = 12
-    out = {}
-    for _ in range(n):
-        if off + 4 > len(data):
-            break
-        (wl,) = struct.unpack_from("<I", data, off)
-        off += 4
-        word = data[off:off + wl].decode("utf-8", "replace")
-        off += wl
-        if off + 4 > len(data):
-            break
-        (pn,) = struct.unpack_from("<I", data, off)
-        off += 4
-        pys = []
-        for _ in range(pn):
-            if off + 4 > len(data):
-                break
-            (sl,) = struct.unpack_from("<I", data, off)
-            off += 4
-            pys.append(data[off:off + sl].decode("utf-8", "replace"))
-            off += sl
-        if off + 9 > len(data):
-            break
-        (weight,) = struct.unpack_from("<d", data, off)
-        off += 8
-        off += 1
-        out[(word, tuple(pys))] = weight
-    return out
-
-
-def write_user_mo(path, entries):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    buf = bytearray()
-    buf += MAGIC
-    buf += struct.pack("<II", VERSION, len(entries))
-    for (word, pys), weight in entries.items():
-        wb = word.encode("utf-8")
-        buf += struct.pack("<I", len(wb))
-        buf += wb
-        buf += struct.pack("<I", len(pys))
-        for py in pys:
-            pb = py.encode("utf-8")
-            buf += struct.pack("<I", len(pb))
-            buf += pb
-        buf += struct.pack("<d", float(weight))
-        buf += b"\x01"
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(buf)
-    os.replace(tmp, path)
 
 
 def find_cli():
@@ -354,8 +383,17 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--log", default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--state", default=None)
+    ap.add_argument("--since", default=None,
+                    help="只处理该时间之后的短语：1d / 12h / 30m / YYYY-MM-DD")
     ap.add_argument("--top", type=int, default=30)
     args = ap.parse_args()
+
+    try:
+        since = parse_since(args.since)
+    except ValueError as e:
+        print(e)
+        return 2
 
     d = args.log or phrases_dir()
     if not os.path.isdir(d):
@@ -363,8 +401,10 @@ def main():
         print("用 YY 说几句话（要真的写进输入框）才会生成。")
         return 1
 
-    lines = load_voice_lines(d)
+    lines = load_voice_lines(d, since)
     print("YY 已确认短语目录 %s" % d)
+    if args.since:
+        print("  只处理 %s 之后的短语（--since %s）" % (since, args.since))
     print("  短语 %d 条" % len(lines))
     if not lines:
         print("  还没有记录。")
@@ -378,10 +418,6 @@ def main():
         return 1
 
     # 先粗拆出所有可能的候选，一次批量查完在不在词库，再跑 DP。
-    #
-    # 顺序很重要：DP 需要「某个词在不在」的答案，而一次批量查询
-    # 比 DP 过程中逐词询问快两个数量级。所以先扫一遍所有 2-4 字窗口
-    # 收集候选集，查完再让 DP 用现成的结果。
     raw_cands = set()
     for _, text in lines:
         if sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff") < MIN_SENT_HAN:
@@ -400,9 +436,6 @@ def main():
         return w in have
 
     # 统计每个词出现在多少个不同句子里（不是出现总次数）。
-    #
-    # 按「句子数」而不是「次数」的理由：一句话里重复同一个词（「文件
-    # 的文件」）不该让它的权重翻倍，那不是独立证据。见 MIN_SENTENCES。
     cnt = collections.Counter()
     for _, text in lines:
         for w in set(extract_words(text, in_dict)):
@@ -423,60 +456,111 @@ def main():
     for w, n in sorted(cnt.items(), key=lambda x: -x[1])[: args.top]:
         print("  %-10s 出现 %d 句 → +%.0f" % (w, n, min(MAX_TOTAL, BASE_DELTA * n)))
 
-    if args.dry_run:
-        print("\n--dry-run：不写文件。")
-        return 0
-
     uf = args.out or user_dict_path()
-    existing = read_user_mo(uf)
-    print("\n现有个人词库 %s：%d 条" % (uf, len(existing)))
+    sp = args.state or (state_path(args.out) if args.out else state_path())
+    if not uf:
+        print("错误: 取不到 APPDATA / --out，无法定位 user.mo")
+        return 1
+    if not sp:
+        print("错误: 取不到状态文件路径")
+        return 1
 
-    # 已有词条 → 加权；没有 → 用词库反查到的拼音建条。
-    #
-    # 🔴 第一版只加权不新建，结果个人词库是空的，等于什么都没做 ——
-    # 语音说的词永远进不来。这个功能的核心就是「新建」。
-    #
-    # 拼音从基础词库反查（mo_cli --py），不自己猜。猜会切错：
-    # 「西安」是 xi an 还是 xian、「会议」是 hui yi 还是 hui i，
-    # 切错建出来的条目打不出来，只会污染词库。
-    #
-    # 反查不到拼音的词直接跳过 —— 说明它在基础词库里也没有，
-    # 属于语音识别造出来的假词（比如把「今天天」切成「天天」）。
-    need_py = [w for w in cnt if not any(word == w for (word, _) in existing)]
+    # 先无锁读一次现有词库，只为决定哪些词需要反查拼音；真正写盘前会
+    # 在锁内重新读最新版本（另一个进程可能刚刚加了词）。
+    try:
+        preview = mo_dict_io.read_user_mo(uf)
+    except ValueError as e:
+        print("\n错误: %s 损坏或不是 MOLX v1：%s" % (uf, e))
+        print("  为防止把现有词库覆盖成空，本次不写入。")
+        return 1
+
+    existing_words = {e.word for e in preview.values()}
+    need_py = [w for w in cnt if w not in existing_words]
     readings = batch_readings(need_py) if need_py else {}
 
-    updated = 0
-    added = 0
-    skipped = 0
-    for w, n in cnt.items():
-        delta = min(MAX_TOTAL, BASE_DELTA * n)
-        hit = None
-        for (word, pys) in existing:
-            if word == w:
-                hit = (word, pys)
-                break
-        if hit is not None:
-            existing[hit] = existing[hit] + delta
-            updated += 1
-            continue
+    print("\n现有个人词库 %s：%d 条" % (uf, len(preview)))
+    print("同步状态 %s" % sp)
 
-        pys = readings.get(w)
-        if not pys:
-            skipped += 1   # 基础词库也没有 → 多半是识别噪声
-            continue
-        # 音节数必须和汉字数对上，否则这条拼音是错的
-        han = sum(1 for ch in w if "\u4e00" <= ch <= "\u9fff")
-        if len(pys) != han:
-            skipped += 1
-            continue
-        # 起始权重：比语音累积量高一点，保证下次一打就靠前
-        existing[(w, tuple(pys))] = max(BASE_DELTA, delta) + 500.0
-        added += 1
+    if args.dry_run:
+        credits, _ = read_state(sp)
+        print("\n--dry-run：不写文件。以下为相对已计信用的增量：")
+        for w, n in sorted(cnt.items(), key=lambda x: -x[1])[: args.top]:
+            target = min(MAX_TOTAL, BASE_DELTA * n)
+            old = credits.get(w, 0.0)
+            if target > old:
+                print("  %-10s 信用 %.0f → %.0f（+%.0f）" % (w, old, target, target - old))
+        print("--dry-run：不写文件。")
+        return 0
 
-    write_user_mo(uf, existing)
-    print("  加权 %d 条，新建 %d 条，跳过 %d 条（词库无拼音/切分不符）"
-          % (updated, added, skipped))
-    print("完成：%s" % uf)
+    # 关键段：锁住 user.mo，重新读磁盘最新版本 + 状态，再按「目标信用 -
+    # 已计信用」的增量写入。重复运行 target 不变 → 增量 0 → 文件不变。
+    try:
+        with mo_dict_io.lock_user_mo(uf):
+            try:
+                existing = mo_dict_io.read_user_mo(uf)
+            except ValueError as e:
+                print("\n错误: %s 损坏或不是 MOLX v1：%s" % (uf, e))
+                print("  为防止把现有词库覆盖成空，本次不写入。")
+                return 1
+
+            credits, meta = read_state(sp)
+            updated = added = skipped = changed = 0
+            for w, n in cnt.items():
+                target = min(MAX_TOTAL, BASE_DELTA * n)
+                old = credits.get(w, 0.0)
+                if target <= old:
+                    continue
+                delta = target - old
+
+                hit = None
+                for (word, pys), e in existing.items():
+                    if word == w:
+                        hit = (word, pys)
+                        break
+                if hit is not None:
+                    e = existing[hit]
+                    e.weight += delta
+                    # 只有 touched 的条目也要持久化；这里补上标志，不能把
+                    # 原来 user 的位清掉（flags 保留）。
+                    e.touched = True
+                    credits[w] = target
+                    updated += 1
+                    changed += 1
+                    continue
+
+                pys = readings.get(w)
+                if not pys:
+                    skipped += 1   # 基础词库也没有 → 多半是识别噪声
+                    continue
+                han = sum(1 for ch in w if "\u4e00" <= ch <= "\u9fff")
+                if len(pys) != han:
+                    skipped += 1
+                    continue
+                existing[(w, tuple(pys))] = mo_dict_io.Entry(
+                    w, pys, NEW_BASE + target, user=True, touched=False)
+                credits[w] = target
+                added += 1
+                changed += 1
+
+            print("  加权 %d 条，新建 %d 条，跳过 %d 条（词库无拼音/切分不符）"
+                  % (updated, added, skipped))
+            if changed:
+                mo_dict_io.write_user_mo(uf, existing)
+                meta["last_sync"] = datetime.datetime.now().isoformat(timespec="seconds")
+                meta["last_check"] = meta["last_sync"]
+                meta["last_result"] = "phrases=%d,add=%d,update=%d,skip=%d" % (
+                    len(lines), added, updated, skipped)
+                write_state(sp, credits, meta)
+                print("完成：%s" % uf)
+            else:
+                # 幂等：目标信用都已经计入，没有词需要改。仍刷新状态时间，
+                # 避免自动同步把它当成「还没同步过」反复跑。
+                meta["last_check"] = datetime.datetime.now().isoformat(timespec="seconds")
+                write_state(sp, credits, meta)
+                print("没有需要更新的词（已计信用 = 目标信用，重复运行不会重复加权）")
+    except OSError as e:
+        print("\n错误: 锁定/写入 %s 失败：%s" % (uf, e))
+        return 1
     return 0
 
 

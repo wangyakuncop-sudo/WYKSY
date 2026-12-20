@@ -1,12 +1,18 @@
-# Mo 输入法 —— 现状说明
+# 语脉输入法 —— 现状说明（含历史记录）
 
-> 最后更新：2026-12-17（v113）
+> 最后更新：2026-12-19（当前仓库 v10）
+>
+> 迁移说明：本文件主体保留迁移前（v113 时代）的工程记录，文中 `vNN` 是旧版本号，
+> 与当前仓库 `build.py` 的编号不连续；当前构建与测试状态以本节和 [README](../README.md) 为准。
+> v4 起 AI 重排**默认开启**，旧章节中「默认关闭」是当时的历史决策。
 
 ## 一句话
 
 **已真机可用。** 整句输入、候选质量、用户词学习全部跑通，
 **学习成果能跨进程保留、有备份、坏不掉。**
-**596 项自测全绿。**
+**当前 C++ 自测 679 项 + 工具脚本 10 项全绿（历史版本曾记录 596 项）。**
+
+> `tests/data/regression.tsv` 已在 v10 重建（95 条高频词基线），回归集恢复运行。
 
 ## 能用的部分
 
@@ -14,26 +20,30 @@
 |---|---|---|
 | 拼音音节表（462 个） | ✅ 完成 | 73 项（`mo_test`） |
 | 拼音切分（贪心 + 全排列 + 前缀） | ✅ 完成 | 同上 |
-| 词库引擎（音序检索、前缀查、模糊音、简拼） | ✅ 完成 | 244 项（`mo_engine_test`） |
+| 词库引擎（音序检索、前缀查、模糊音、简拼） | ✅ 完成 | 326 项（`mo_engine_test`） |
+| 词库构建性能 | ✅ v10 | 排序 vector 子节点；建树 391–469ms → 346–363ms，常驻 365MB → 244MB |
 | 候选生成与排序（整词优先 + 整句搜索） | ✅ 完成 | 同上 |
 | 简拼（纯声母 / 混合，任意词长） | ✅ 完成 | 见下节 |
 | 词库编译工具 `mo_dict` | ✅ 完成 | build/dump/stat/merge |
 | 用户词（上屏即学、跨重启保留、自动备份） | ✅ **完整闭环** | 见「用户词」节 |
-| AI 重排（复用 SRF 业务层） | ✅ 接上 TSF 上文后可用 | 16 项测试 + 真机验证 |
+| AI 重排（复用 SRF 业务层） | ✅ 接上 TSF 上文后可用 | 19 项测试 + 真机验证 |
 | 按键安全阀 | ✅ 完成 | 149 项（`mo_key_safety`） |
 | Direct2D 候选窗 | ✅ 真机验证通过 | 22 项 |
 | **TSF 前端** | ✅ **真机可用** | — |
 
-**测试总数：596 项，0 失败。**
+**测试总数：689 项，0 失败（C++ 679 + Python 工具脚本 10）。**
 
 | 程序 | 项数 | 覆盖 |
 |---|---|---|
-| `mo_engine_test` | 244 | 音节 / 词库 / 候选 / 整句 / 用户词 / 索引 / 跨进程保留 |
+| `mo_engine_test` | 326 | 音节 / 词库 / 候选 / 整句 / 用户词 / 索引 / 跨进程保留 |
+| `mo_userdict_test` | 61 | user.mo flags / 跨进程合并 / 热重载 / 锁 / 语音上文 |
+| `mo_selftest` | 17 | 真实 DLL 加载 / COM 类工厂 / 导出函数 / TSF 接口查询 |
 | `mo_key_safety` | 149 | 按键安全阀 / Test-Down 一致性 / 小键盘 / 预编辑不缩水 |
 | `mo_test` | 73 | 词库加载 / 拼音切分 |
 | `mo_candwin_test` | 22 | 候选窗离屏渲染 |
-| `mo_ai_test` | 16 | AI 重排（默认关闭） |
+| `mo_ai_test` | 19 | AI 重排（含覆盖度安全阀回归） |
 | `mo_lang_bar_test` | 12 | 语言栏 |
+| 工具脚本（Python） | 10 | flags 保留 / 幂等 / 损坏保护 / --since / 同步撤销 / 事务恢复 / 待确认新词 / 手工加词 |
 
 ## 简拼
 
@@ -483,9 +493,15 @@ pre='jintiantianqiz'  first='起'         ← 多敲一个 z，塌成单字
 | 学什么 | 只学多字词（< 2 汉字跳过） |
 | 怎么学 | 词库有 → `bump` 加权；词库无 → `add_user` 建条 |
 | 何时落盘 | 攒 3 次（`kFlushEvery`），或 `Deactivate()` 时兜底 |
-| 写前备份 | `CopyFileW` → `user.mo.bak` |
-| 何时读回 | `load_lexicon` 末尾，`%APPDATA%\MoIME\user.mo` |
-| 读失败 | 主文件 → `.bak` → legacy → 首次运行 |
+| 落盘方式 | 跨进程锁 + 读磁盘最新 + 按基线算增量合并 + 临时文件原子替换（`userdict/store.cpp`） |
+| 写前备份 | `user.mo.bak`（原子替换前复制） |
+| 何时读回 | `load_lexicon` 末尾，`%APPDATA%\MoIME\user.mo`；运行中在焦点/组词前按 mtime+size 增量热重载 |
+| 读失败 | 主文件 → `.bak` → legacy → 首次运行；**损坏文件绝不被脚本覆盖** |
+| 语音同步 | YY 托盘/定时调用 `mo_dict_sync.exe`（幂等、可撤销、带 `.txn` 崩溃恢复）；状态 `voice_sync.state` |
+| 自动同步开关 | YY 托盘「自动同步语音词库」/ `SpeechAutoDictSync`，默认开；关掉后手动仍可用 |
+| 词库外新词 | DP 未覆盖片段进 `voice_sync.state.pending`；`--add 词 [--pinyin]` 确认后入 user.mo |
+| 语音权重尺度 | 打字 +8/次；语音 +24/句（=3×8），单词语音信用上限 +240（=30×8）；新词 1200 |
+| 云端热词 | 千帆 vop_asr 只收 app_id/file/agent_code，无热词/n-best；暂不做，热词仅本地 sherpa |
 
 **2026-12-15 修掉的四个断点**（叠加起来表现为「怎么打都不推荐」）：
 
@@ -533,9 +549,11 @@ if (e.user) {
 「行」有 xing/hang/heng 三条却只加一条。`learn_word` 拿不到用户实际
 选的读音，一并加权是对的。
 
-### AI 重排现状（v107–v112：接上宿主上文，可用）
+### AI 重排历史（v107–v112：当时默认关闭）
 
-**模块可编译、能接入、链路已通，但默认不开。**
+> 当前仓库（v4 起）已改为默认开启。下面保留当时从默认关闭到接上宿主上文的完整实验记录。
+
+**模块可编译、能接入、链路已通，但 v112 当时默认不开。**
 
 实测（10 个常用词 + 不相关上文「他的成绩很优秀」）**4/10 被改错**：
 
@@ -603,7 +621,9 @@ jintian  关: 今天 进 近 仅 金        开: 今天 进 金田 近 浸提
 把正常候选挤下去。** 均衡截断只解决了「整词进不了池」，没解决
 「进池后模型给噪声候选乱打分」——模型不认识那些词，却照样给正分。
 
-### 结论：默认保持关闭
+### 当时的结论（v112）：默认保持关闭
+
+> v4 起已改为默认开启（TSF 同进程宿主上文接通）；以下是 v112 当时的评估记录。
 
 - **基线排序已经不差**（20 个常用词 0 错、整句首选全对）
 - **模型改错的代价是用户没法撤销**（选错字得删掉重打）
@@ -712,7 +732,7 @@ EdgeGameAssist v29 / Puck v30 / WorkBuddy v32 / msedge v32
 **排查第一步永远是**：
 
 ```
-build\mo_reg.exe list v36
+build\mo_reg.exe list v6   # 参数换成实际版本号
 ```
 
 看 `->` 后面的版本号。有旧的就重启对应应用，否则测的是老代码。
@@ -777,26 +797,26 @@ cleanup-all.bat   （管理员权限）
 ```
 src/                     核心代码约 6400 行
   engine/    拼音引擎（音节表、切分、词库、候选、seed）
-  ai/        AI 重排（复用 SRF 业务层，默认关闭）
+  ai/        AI 重排（复用 SRF 业务层，默认开启）
   tsf/       TSF 前端（真机可用）
   ui/        Direct2D 候选窗（真机可用）
 tools/                   工具约 3400 行
   cli.cpp           拼音查询器（--sentence 走整句 DP）
   build_dict.cpp    词库编译工具
   mo_reg.cpp        注册/注销 + 列出占用进程（替代 reg_helper.ps1）
-  selftest.cpp      COM 链路自测
+  selftest.cpp      COM 链路自测（17 项，已纳入 build.py 测试）
   enum_ime.cpp      系统输入法枚举
   diag_state.cpp    输入法状态诊断
-  gen_cedict.cpp    CC-CEDICT → word.tsv（字频推算权重）
+  gen_cedict.cpp    历史 CC-CEDICT 生成器（当前数据见 ARCHITECTURE「词库来源」）
   gen_char.py       Unihan → char.tsv（全局字频归一）
 data/
-  char.tsv          单字词库源（Unihan，BSD）7887 条
-  word.tsv          多字词库（CC-CEDICT，CC BY-SA 4.0）393419 条
+  char.tsv          单字词库源（Unihan 派生）7887 条
+  word.tsv          白霜 + CC-CEDICT 合并源（394081 行，编译后 393419 条）
   raw/              原始数据（CC-CEDICT.gz、Unihan.zip）
 tests/                   测试约 1400 行
-  test_engine.cpp     词库 / 候选 / 整句 / 用户词 / 跨进程保留  244 项
+  test_engine.cpp     词库 / 候选 / 整句 / 用户词 / 跨进程保留  326 项
   test_key_safety.cpp 按键安全阀 / Test-Down / 小键盘         149 项
-  test_ai.cpp         AI 重排（默认关闭）                   16 项
+  test_ai.cpp         AI 重排（含覆盖度安全阀回归）            19 项
   test_candwin.cpp    候选窗离屏渲染                          22 项
   test_lang_bar.cpp   语言栏                              12 项
   test_syllable.cpp   音节与切分（可执行文件叫 mo_test）      73 项
@@ -807,20 +827,28 @@ tests/                   测试约 1400 行
 
 ## 构建
 
+日常入口是 `python build.py`（Release，自动版本号 +1；可加 `--ver N` / `--clean` / `--debug`）：
+
+```
+python build.py
+```
+
+底层等价命令：
+
 ```
 cmake -G Ninja -S . -B build
 ninja -C build
 ```
 
-**编译 DLL 时必须指定版本号**，否则被占用会 `LNK1104`：
+**编译 DLL 时需要版本化文件名**，否则被进程占用会 `LNK1104`：
 
 ```
-cmake -S . -B build -DMO_IME_OUT=mo_ime_v36
+cmake -S . -B build -DMO_IME_OUT=mo_ime_vN
 ninja -C build
 ```
 
 **注意 `MO_IME_OUT` 是 CACHE 变量**，改一次会一直生效。切版本号时显式传，
-否则可能编出和预期不同的文件名。
+否则可能编出和预期不同的文件名。`build.py` 会自动处理这两点。
 
 **改了词库源（`data/char.tsv` / `data/word.tsv`）必须重编，否则跑的还是旧数据**：
 
@@ -836,7 +864,4 @@ ninja -C build            # 这一步会把新 .mo 自动同步进 build\
 **改完源码后确认 DLL 真的重编了**：CMake 有时认为文件没变会跳过。
 `touch` 一下源文件，或看 `mo_ime_vNN.dll` 的时间戳。
 
-MSVC 环境（VS 2022 或更高）：
-```
-E:\MoIME\build_vs.bat   （如果存在）
-```
+MSVC 环境（VS 2022 或更高）；`build.py` 会自动定位 MSVC、Windows SDK 与 Ninja。

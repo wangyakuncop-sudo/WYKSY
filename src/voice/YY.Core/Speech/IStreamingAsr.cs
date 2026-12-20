@@ -34,6 +34,14 @@ public interface IStreamingAsr : IDisposable
     /// <summary>开始新一轮前清空内部状态（队列、解码上下文、累计文本）。</summary>
     void Reset();
 
+    /// <summary>
+    /// 新一轮开始前调用：让实现有机会按最新配置（例如个人词库生成的热词表）
+    /// 重载模型。默认空操作；实现必须保证不会影响正在进行的上一轮（先收尾再换）。
+    /// </summary>
+    void RefreshConfiguration()
+    {
+    }
+
     /// <summary>后台预热（加载模型）。返回是否可用；不等待也能继续 Push。</summary>
     Task<bool> WarmUpAsync(CancellationToken ct = default);
 }

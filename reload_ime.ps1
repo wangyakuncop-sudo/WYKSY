@@ -48,9 +48,27 @@ if ($found.Count -eq 0) {
     Write-Host '  (没有进程加载，说明输入法当前未激活)' -ForegroundColor Gray
 } else {
     $found | Sort-Object Dll | Format-Table -AutoSize | Out-String | Write-Host
-    $old = ($found | Where-Object { $_.Dll -notlike '*v33*' }).Count
-    if ($old -gt 0) {
-        Write-Host "  其中 $old 个进程挂的不是最新版本 —— 这些应用必须重启才会用上新 DLL。" -ForegroundColor Yellow
+
+    # 最新版本以 build 目录里编号最大的 mo_ime_vNN.dll 为准。
+    # 不要像旧版那样硬编码 v33：构建到 v5 后，所有进程都会被误报成旧版本。
+    $latestFile = $null
+    $buildDir = Join-Path $PSScriptRoot 'build'
+    if (Test-Path -LiteralPath $buildDir) {
+        $latest = Get-ChildItem -LiteralPath $buildDir -Filter 'mo_ime_v*.dll' -File |
+            Where-Object { $_.BaseName -match '^mo_ime_v(\d+)$' } |
+            Sort-Object { [int]($_.BaseName -replace '^mo_ime_v','') } -Descending |
+            Select-Object -First 1
+        if ($latest) { $latestFile = $latest.Name }
+    }
+    if ($latestFile) {
+        $old = @($found | Where-Object { [IO.Path]::GetFileName($_.Dll) -ne $latestFile }).Count
+        if ($old -gt 0) {
+            Write-Host "  其中 $old 个进程挂的不是最新版本 $latestFile —— 这些应用必须重启才会用上新 DLL。" -ForegroundColor Yellow
+        } else {
+            Write-Host "  全部进程已加载最新版本 $latestFile。" -ForegroundColor Green
+        }
+    } else {
+        Write-Host '  没找到 build\mo_ime_v*.dll，无法判断新旧；重启相关应用即可。' -ForegroundColor Yellow
     }
 }
 

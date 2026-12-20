@@ -367,6 +367,17 @@ private:
     // 挂起未保存的学习计数。进程退出前（DllMain 收不到可靠时机）
     // 靠每次落盘兜住，最多丢几次。
     unsigned learn_pending_ = 0;
+    // 用户词库热重载：记住上次读/写时 user.mo 的 mtime+size 指纹。
+    // 别的进程（语音同步工具 / 另一个输入法宿主）改了文件，下一次检查
+    // 就能把新词/新权重增量吃进来，不重启应用也能用上。
+    unsigned long long user_dict_stamp_ = 0;
+    unsigned long long user_dict_checked_at_ = 0;
+    // 近期语音短语上下文（供 AI 重排）；带节流，不能每次按键都读盘。
+    unsigned long long voice_ctx_checked_at_ = 0;
+    std::string voice_context_;
+    void remember_user_dict_stamp();
+    void maybe_reload_user_dict(bool force);
+    void refresh_voice_context();
     void cancel_composition();
     bool ensure_composition();
     void update_composition_text();

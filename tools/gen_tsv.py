@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # 从 CC-CEDICT 生成 Mo 词库源（TSV）：词<TAB>拼音空格分隔<TAB>权重
 # CC-CEDICT: CC BY-SA 4.0
+import os
 import math, re, sys
 from collections import Counter
 
-IN = r'E:\MoIME\data\raw\cc_cedict.txt'
-OUT = r'E:\MoIME\data\word.tsv'
-SUBTLEX = r'E:\MoIME\data\raw\subtlex_wf.txt'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IN = os.path.join(ROOT, 'data', 'raw', 'cc_cedict.txt')
+OUT = os.path.join(ROOT, 'data', 'word.tsv')
+SUBTLEX = os.path.join(ROOT, 'data', 'raw', 'subtlex_wf.txt')
 
 # 没有 SUBTLEX 词频的词，字频兜底要打折。见权重计算处的注释。
 NO_FREQ_FACTOR = 0.30
@@ -158,7 +160,7 @@ def main():
     # 字库里根本不存在的字 —— 用户看到的是一串乱码。
     #
     # 实测只有 64 条（0.06%），但都是真繁体，留着没好处。
-    TRAD = load_trad(r'E://MoIME//data//raw//Unihan_Variants.txt')
+    TRAD = load_trad(os.path.join(ROOT, 'data', 'raw', 'Unihan_Variants.txt'))
 
     rows = []
     seen = set()
@@ -209,7 +211,7 @@ def main():
     # 这一层差异交给 seed 兜（seed 里有「同学」）。
     char_w = {}
     try:
-        with open(r'E://MoIME//data//char.tsv', encoding='utf-8') as f:
+        with open(os.path.join(ROOT, 'data', 'char.tsv'), encoding='utf-8') as f:
             for line in f:
                 if line.startswith('#'):
                     continue

@@ -27,6 +27,14 @@ add_library(mo_engine STATIC
   src/engine/seed.cpp)
 target_include_directories(mo_engine PUBLIC src)
 
+# ---- 用户词库安全层 / 语音上下文 ----
+# user.mo 的跨进程锁、原子写、增量合并都在这层；TextService、mo_cli、
+# 语音同步工具共用同一套协议，避免各自实现出不同的写回语义。
+add_library(mo_userdict STATIC
+  src/userdict/store.cpp
+  src/tsf/voice_context.cpp)
+target_link_libraries(mo_userdict PUBLIC mo_engine shell32 ole32)
+
 # ---- 测试 ----
 enable_testing()
 add_executable(mo_test tests/test_syllable.cpp)
@@ -37,9 +45,17 @@ add_executable(mo_engine_test tests/test_engine.cpp)
 target_link_libraries(mo_engine_test PRIVATE mo_engine)
 add_test(NAME mo_engine_test COMMAND mo_engine_test)
 
+add_executable(mo_userdict_test tests/test_userdict.cpp)
+target_link_libraries(mo_userdict_test PRIVATE mo_userdict)
+add_test(NAME mo_userdict_test COMMAND mo_userdict_test)
+
+# ---- 语音短语 -> 个人词库 同步工具（原生，不依赖 Python / mo_cli）----
+add_executable(mo_dict_sync tools/dict_sync.cpp)
+target_link_libraries(mo_dict_sync PRIVATE mo_userdict)
+
 # ---- 命令行试打工具 ----
 add_executable(mo_cli tools/cli.cpp)
-target_link_libraries(mo_cli PRIVATE mo_engine)  # mo_ai 见下方补链
+target_link_libraries(mo_cli PRIVATE mo_engine mo_userdict)  # mo_ai 见下方补链
 
 # ---- TSF 自测（进程内加载 DLL，不注册不重启）----
 add_executable(mo_selftest tools/selftest.cpp)
@@ -69,10 +85,12 @@ target_link_libraries(mo_reg PRIVATE advapi32)
 target_link_libraries(mo_dict PRIVATE mo_engine)
 
 # ---- AI 重排：复用 SRF 的业务层（core/logic，18 个源文件，零 librime 依赖）----
-# SRF_LOGIC_DIR 指向 E://SRF//core//logic；只编译业务层，不碰它的 model/runtime/engine。
+# SRF_LOGIC_DIR 指向项目内的 third_party/srf/logic；只编译业务层，不碰它的 model/runtime/engine。
 set(SRF_LOGIC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/srf/logic" CACHE PATH "SRF 业务层源码目录")
-# 不用 "${SRF_LOGIC_DIR}/.." —— 那样会得到 E:/SRF/core/logic/..，
-# 生成到编译命令里就是 -IE://SRF//core//logic//..，MSVC 在某些情况下
+# Suzu 重排模型目录：suzu.gguf + suzu.vocab.txt，随项目保存在 models/suzu/。
+set(MO_AI_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models/suzu" CACHE PATH "Suzu 重排模型目录")
+# 不用 "${SRF_LOGIC_DIR}/.." 直接拼进 include —— 那样会留下 logic/.. 段，
+# 生成到编译命令里就是 -IE://.../logic//..，MSVC 在某些情况下
 # 解析不出预期目录，报「找不到 logic/shared.h」。取父目录两种写法都
 # 试过，只有显式写死的绝对路径能稳。
 get_filename_component(SRF_ROOT "${SRF_LOGIC_DIR}/.." ABSOLUTE)
@@ -112,13 +130,13 @@ target_include_directories(mo_ai PUBLIC src ${SRF_ROOT})
 # 把 backend 传 nullptr 试过，跑 2.7ms 一行都没改 —— RerankFilter 走到
 # score 拿回 ok=false 就直接 return orig。没有模型，业务层等于空转。
 #
-# 模型：Suzu-UER6-PG200（52.8MB，Q8_0），放在 E:/SRF/model/suzu.gguf。
+# 模型：Suzu-UER6-PG200（52.8MB，Q8_0），放在 models/suzu/suzu.gguf。
 # rime_llm.dll 是给 Rime 的 Lua 模块（只导出 luaopen_rime_llm），
 # MoIME 用不上，必须自己编纯 C++ 的 Engine。
 #
 # 代价：llama.cpp 全量编译比较久（首次约几分钟），之后增量很快。
-# 依赖根按 SRF 仓库自己的布局：E:/SRF/deps 下有 llama.cpp 和 deps/lua-5.4.6/src
-# （那个 deps/deps 的双层目录是上游的老布局，不是我拼错）。
+# 依赖根按 SRF 仓库自己的布局：third_party/srf/third_party_deps 下有 Lua，
+# llama.cpp 在项目 third_party/llama.cpp。
 # ⚠️ CACHE 变量一旦写进 CMakeCache.txt 就不再被这里的 set() 覆盖 ——
 # 改这几行后必须 python build.py --clean 或删 build/CMakeCache.txt，
 # 否则还是旧路径（第一版就卡在这，一直报「找不到 Lua」）。
@@ -139,6 +157,8 @@ target_include_directories(mo_cli PRIVATE ${SRF_ROOT})
 target_link_libraries(mo_ai PUBLIC mo_engine)
 # 推理核心：业务层的排序靠模型打分，没有它等于空转（见 engine_holder.h）
 target_link_libraries(mo_ai PUBLIC suzu_runtime)
+# 模型路径由构建时确定，避免源码里散落外部仓库的绝对路径。
+target_compile_definitions(mo_ai PRIVATE MO_AI_MODEL_DIR="${MO_AI_MODEL_DIR}")
 # engine_holder 要 include "runtime/engine.h" / "logic/ai_backend.h"，
 # 都在 SRF core 根下，已有 PUBLIC include；这里再链一次是保险
 # cand_bridge 把 engine::Candidate 和 SRF 的 Cand 对接，需要 mo_engine 类型
@@ -161,7 +181,7 @@ add_executable(mo_key_safety tests/test_key_safety.cpp
   src/tsf/usage_log.cpp)
 # mo_ai 也要链：test_key_safety 直接编译 text_service.cpp，而后者调用了
 # mo::ai::rerank_candidates。不链就是链接期 undefined symbol。
-target_link_libraries(mo_key_safety PRIVATE mo_engine mo_ui mo_ai
+target_link_libraries(mo_key_safety PRIVATE mo_engine mo_ui mo_ai mo_userdict
                                             ole32 oleaut32 shlwapi user32 gdi32)
 target_include_directories(mo_key_safety PRIVATE ${SRF_ROOT})
 add_test(NAME mo_key_safety COMMAND mo_key_safety)
@@ -227,7 +247,7 @@ add_library(mo_ime SHARED
 # 链接进来先从「backend 传 nullptr」开始：模型推理会拖慢打字，
 # 而不带模型的业务层排序（词图 + 两阶段拼接）本身就能改善候选。
 # 模型等确认延迟可接受再开。
-target_link_libraries(mo_ime PRIVATE mo_engine mo_ui mo_ai
+target_link_libraries(mo_ime PRIVATE mo_engine mo_ui mo_ai mo_userdict
                       ole32 oleaut32 shlwapi user32 gdi32 uuid)
 # mo_ai 的 include 是 PUBLIC 的，理论上会传过来；实测 text_service.cpp
 # 仍然找不到 logic/shared.h。直接显式加一份，比追 CMake 的传递规则省事。

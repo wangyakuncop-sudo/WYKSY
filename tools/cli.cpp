@@ -25,6 +25,7 @@
 #include "engine/cand.h"
 #include "ai/cand_bridge.h"
 #include "tsf/settings.h"
+#include "userdict/store.h"
 #include "engine/lexicon.h"
 #include "engine/trigger.h"
 #include "engine/symbols.h"
@@ -69,9 +70,9 @@ std::unique_ptr<Lexicon> build_lexicon(const std::string &dict_path) {
     // authoritative = seed 层：手写权重直接覆盖词库的字频推算值。
     // 见 text_service.cpp 里同一段注释（两边逻辑必须一致，否则
     // cli 测出来和输入法跑出来的不一样）。
-    auto add_layer = [&](const auto &src, bool authoritative) -> size_t {
+    auto add_layer = [&](auto &&src, bool authoritative) -> size_t {
         size_t added = 0;
-        for (const auto & e : src) {
+        for (auto & e : src) {
             std::string key = e.word;
             for (const auto & p : e.py) {
                 key += '\x01';
@@ -82,9 +83,9 @@ std::unique_ptr<Lexicon> build_lexicon(const std::string &dict_path) {
                 merged_index.emplace(std::move(key), all.size());
                 // seed 层新增的词也要 ×3，和「seed 与词库共有」保持同尺度。
                 // 见 text_service.cpp：漏了这步导致「这是」输给「这时」。
-                Entry copy = e;
-                if (authoritative) copy.weight = e.weight * 3.0;
-                all.push_back(copy);
+                // 新词条直接移动，避免复制几十万条字符串。
+                if (authoritative) e.weight *= 3.0;
+                all.push_back(std::move(e));
                 added++;
             } else if (authoritative) {
                 // seed 层：取最大值再乘加成，不直接覆盖。
@@ -100,7 +101,7 @@ std::unique_ptr<Lexicon> build_lexicon(const std::string &dict_path) {
                     all[it->second].weight = seeded;
                 }
             } else if (e.weight > all[it->second].weight) {
-                all[it->second] = e;   // 同词条：高权重覆盖低的
+                all[it->second] = std::move(e);   // 同词条：高权重覆盖低的
             }
         }
         return added;
@@ -117,9 +118,10 @@ std::unique_ptr<Lexicon> build_lexicon(const std::string &dict_path) {
         const std::string cands[] = {dir + "word.mo", "word.mo", "data/word.mo"};
         for (const auto &c : cands) {
             if (GetFileAttributesA(c.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-            Lexicon l;
-            if (l.load_file(c)) {
-                n_word = add_layer(l.entries(), false);
+            // 只读词条，不建一次临时树；合并完由最后的 lex->load 统一建。
+            std::vector<Entry> loaded;
+            if (Lexicon::read_file_entries(c, loaded)) {
+                n_word = add_layer(loaded, false);
                 break;
             }
         }
@@ -128,8 +130,8 @@ std::unique_ptr<Lexicon> build_lexicon(const std::string &dict_path) {
     // 层 2：单字库（mo.mo）
     size_t n_char = 0;
     if (!dict_path.empty()) {
-        Lexicon l;
-        if (l.load_file(dict_path)) n_char = add_layer(l.entries(), false);
+        std::vector<Entry> loaded;
+        if (Lexicon::read_file_entries(dict_path, loaded)) n_char = add_layer(loaded, false);
     }
 
     // 层 3：内置 seed
@@ -673,12 +675,12 @@ const bool has_abbrev = skip_flag_value("--abbrev") || skip_flag_value("--learn"
         // ⚠️ save_user 会覆盖整个文件、只写 user=true 的条目 —— 所以必须
         // 先 load_user 把已有的词读进来，否则会把原有词条全冲掉。
         // 第一版差点就这么干：cli 启动时只 load 了 word.mo，用户词是空的。
-        auto user_mo = []() -> std::string {
-            char la[MAX_PATH] = {0};
-            if (GetEnvironmentVariableA("APPDATA", la, MAX_PATH) > 0)
-                return std::string(la) + "\\MoIME\\user.mo";
-            return std::string();
-        };
+        // 基线必须在 bump 之前建立（reload_into 用磁盘内容设置它），
+        // 否则 save_merged 会把所有用户词都当成「本次新增」。
+        const std::wstring wup = mo::userdict::default_user_mo_path();
+        if (!wup.empty() && !mo::userdict::reload_into(wup, *lex)) {
+            std::fprintf(stderr, "提示：用户词库重载失败（将按当前内存基线保存）\n");
+        }
         bool do_save = false;
         for (int i = 1; i < argc; i++)
             if (std::strcmp(argv[i], "--save") == 0) do_save = true;
@@ -726,11 +728,15 @@ const bool has_abbrev = skip_flag_value("--abbrev") || skip_flag_value("--learn"
                                               : (after < before ? "← 上升" : (after == before ? "← 没动" : "← 下降"))));
 
         if (do_save) {
-            const std::string up = user_mo();
-            if (lex->save_user(up)) {
-                size_t n = 0;
-                for (const auto & e : lex->entries()) if (e.user) n++;
-                std::printf("已写盘：%s（用户词 %zu 条）\n", up.c_str(), n);
+            const std::string up = mo::userdict::to_utf8(wup);
+            if (!wup.empty() && mo::userdict::save_merged(wup, *lex)) {
+                size_t n = 0, t = 0;
+                for (const auto & e : lex->entries()) {
+                    if (e.user) n++;
+                    if (e.touched) t++;
+                }
+                std::printf("已写盘（加锁合并）：%s（用户词 %zu 条，被学习加权 %zu 条）\n",
+                            up.c_str(), n, t);
             } else {
                 std::fprintf(stderr, "写盘失败: %s\n", up.c_str());
             }
@@ -753,8 +759,8 @@ const bool has_abbrev = skip_flag_value("--abbrev") || skip_flag_value("--learn"
         mo::config::dump_all([](const char * line) { std::printf("%s\n", line); });
         std::printf("\n当前生效值:\n");
         std::printf("  ai_rerank      = %d   %s\n",
-                    mo::config::get_bool("ai_rerank", false) ? 1 : 0,
-                    "（0=关，实测无相关上文时 10 个常用词会改错 4 个）");
+                    mo::config::get_bool("ai_rerank", true) ? 1 : 0,
+                    "（默认开；写 0 可关，需重启输入法或其宿主应用）");
         std::printf("  page_size      = %d\n", mo::config::get_int("page_size", 9, 5, 10));
         std::printf("  start_chinese  = %d\n",
                     mo::config::get_bool("start_chinese", true) ? 1 : 0);

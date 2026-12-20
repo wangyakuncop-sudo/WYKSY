@@ -1,5 +1,5 @@
 @echo off
-rem Mo IME install mo_ime_v1
+rem Yumai install mo_ime_v7
 setlocal
 net session >nul 2>&1
 if %errorlevel% neq 0 (
@@ -7,10 +7,10 @@ if %errorlevel% neq 0 (
     exit /b
 )
 set "BUILD=E:\WYKSY\build"
-set "OUT=mo_ime_v1"
+set "OUT=mo_ime_v7"
 set "DLL=%BUILD%\%OUT%.dll"
 set "REG=%BUILD%\mo_reg.exe"
-echo Mo IME install %OUT%
+echo Yumai install %OUT%
 if not exist "%DLL%" ( echo ERROR: %DLL% & pause & exit /b 1 )
 "%REG%" unregister "%DLL%"
 "%REG%" register "%DLL%"

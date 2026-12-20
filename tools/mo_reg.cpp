@@ -9,7 +9,7 @@
 //
 // 用法：
 //   mo_reg register   <dll 路径>
-//   mo_reg unregister <dll 路径>
+//   mo_reg unregister [dll 路径]    省略路径时注销注册表当前指向的 DLL
 //   mo_reg list                     列出加载 mo_ime*.dll 的进程
 //
 // 退出码：0 成功，1 失败，2 参数错。
@@ -54,6 +54,27 @@ int call_export(const std::wstring & dll, const char * func) {
     }
     std::printf("  OK: %s returned S_OK\n", func);
     return 0;
+}
+
+// 读注册表里当前登记的 DLL。给 uninstall.bat 用：不用预先知道 vNN，
+// 就能注销当前真正生效的那一份。
+std::wstring registered_dll() {
+    wchar_t key[256];
+    swprintf_s(key, L"SOFTWARE\\Classes\\CLSID\\%s\\InprocServer32", kClsid);
+    HKEY h{};
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &h) != ERROR_SUCCESS) return {};
+    wchar_t val[2048] = {0};
+    DWORD cb = sizeof(val);
+    DWORD type = 0;
+    const LONG rc = RegQueryValueExW(h, nullptr, nullptr, &type,
+                                     reinterpret_cast<BYTE *>(val), &cb);
+    RegCloseKey(h);
+    if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return {};
+    if (type == REG_EXPAND_SZ) {
+        wchar_t expanded[2048] = {0};
+        if (ExpandEnvironmentStringsW(val, expanded, 2048) > 0) return expanded;
+    }
+    return val;
 }
 
 // 列出加载了 mo_ime*.dll 的进程。
@@ -127,10 +148,14 @@ int list_holders(const wchar_t * expect) {
 }  // namespace
 
 int main(int argc, char ** argv) {
+    // 本程序输出 UTF-8 中文；cmd 默认是 GBK(936)，不切码页会全变乱码。
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+
     if (argc < 2) {
-        std::printf("用法：mo_reg register|unregister <dll> | mo_reg list [当前版本]\n");
-        std::printf("  list 当前版本：如 v36。给了就标出哪些进程挂的是旧版本；\n");
-        std::printf("  不给就只列清单。\n");
+        std::printf("用法：mo_reg register <dll> | mo_reg unregister [dll] | mo_reg list [当前版本]\n");
+        std::printf("  unregister 省略 dll 时注销注册表当前指向的 DLL；\n");
+        std::printf("  list 当前版本：如 v5。给了就标出哪些进程挂的是旧版本；不给就只列清单。\n");
         return 2;
     }
     const char * action = argv[1];
@@ -149,19 +174,27 @@ int main(int argc, char ** argv) {
         std::printf("未知动作：%s\n", action);
         return 2;
     }
-    if (argc < 3) {
+
+    std::wstring dll;
+    if (argc >= 3) {
+        // argv 是 ANSI(GBK)，路径含中文会坏。用宽字符版本重新取。
+        wchar_t wide[MAX_PATH] = {0};
+        const int n = MultiByteToWideChar(CP_ACP, 0, argv[2], -1, wide, MAX_PATH);
+        if (n <= 0) {
+            std::printf("路径转换失败\n");
+            return 1;
+        }
+        dll = wide;
+    } else if (std::strcmp(action, "unregister") == 0) {
+        dll = registered_dll();
+        if (dll.empty()) {
+            std::printf("  ERROR: 注册表没有记录当前 DLL；请显式给出要注销的 dll 路径\n");
+            return 1;
+        }
+    } else {
         std::printf("缺少 DLL 路径\n");
         return 2;
     }
-
-    // argv 是 ANSI(GBK)，路径含中文会坏。用宽字符版本重新取。
-    wchar_t wide[MAX_PATH] = {0};
-    const int n = MultiByteToWideChar(CP_ACP, 0, argv[2], -1, wide, MAX_PATH);
-    if (n <= 0) {
-        std::printf("路径转换失败\n");
-        return 1;
-    }
-    const std::wstring dll = wide;
 
     if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::printf("  ERROR: DLL 不存在：%ls\n", dll.c_str());

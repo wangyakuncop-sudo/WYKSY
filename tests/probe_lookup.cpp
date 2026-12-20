@@ -15,9 +15,9 @@ using namespace mo::engine;
 int main() {
     Lexicon a, b;
     std::vector<Entry> all;
-    if (a.load_file("E:\\MoIME\\build\\mo.mo"))
+    if (a.load_file("mo.mo") || a.load_file("build/mo.mo"))
         all.insert(all.end(), a.entries().begin(), a.entries().end());
-    if (b.load_file("E:\\MoIME\\build\\word.mo"))
+    if (b.load_file("word.mo") || b.load_file("build/word.mo"))
         all.insert(all.end(), b.entries().begin(), b.entries().end());
     // 和输入法一致：seed 也并进来
     const auto seed = seed_lexicon();

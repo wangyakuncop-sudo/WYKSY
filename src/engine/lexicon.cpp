@@ -1,6 +1,7 @@
 #include "engine/lexicon.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -69,24 +70,49 @@ std::vector<std::string> Lexicon::fuzzy_syllables(const std::string & s) const {
 
 // 前缀树节点：key 是音节，value 是子节点 + 挂在该处的词条下标
 struct Lexicon::Node {
-    std::unordered_map<std::string, std::unique_ptr<Node>> next;
+    // 用「按音节排序的 vector」代替 unordered_map。
+    //
+    // 原实现每个有子节点的节点都揣一份 unordered_map（桶数组 + 节点分配），
+    // 27 万节点建树时要在哈希表里反复查找/插入，是首次激活 0.4s 的大头。
+    // 绝大多数节点的子节点只有 1~3 个，排序 vector 二分查找更省内存也更快；
+    // 根节点虽然有约 400 个音节，二分也只需要 9 次比较。
+    struct Child {
+        std::string key;
+        std::unique_ptr<Node> node;
+    };
+    std::vector<Child> next;
     std::vector<uint32_t> ids;   // 完整走到这里时的词条下标
 
-    // 「按首字母定位子节点」原来是每个节点一份 unordered_map<char, vector<Node*>>，
-    // 专供简拼位（单个字母）用。实测这是 125MB 常驻内存的大头：
-    // 树上有约 27 万个节点，每个都揣一个空 map（≥56 字节 + 桶数组），
-    // 而绝大多数节点根本没有子节点，那份 map 纯属占地方。
-    //
-    // 现在改成按需扫描 next：简拼本来就是慢路径（用户打 bjdx 这种），
-    // 多扫十几个 key 完全能接受。省下的是每个节点 100 字节左右的固定开销。
-    //
-    // 用迭代器区间而不是复制指针 —— 调用方只需要遍历。
+    Node * child(const std::string & s) {
+        auto it = std::lower_bound(next.begin(), next.end(), s,
+                                   [](const Child & c, const std::string & k) { return c.key < k; });
+        if (it != next.end() && it->key == s) return it->node.get();
+        return nullptr;
+    }
+    const Node * child(const std::string & s) const {
+        auto it = std::lower_bound(next.begin(), next.end(), s,
+                                   [](const Child & c, const std::string & k) { return c.key < k; });
+        if (it != next.end() && it->key == s) return it->node.get();
+        return nullptr;
+    }
+    Node * get_or_create_child(const std::string & s) {
+        auto it = std::lower_bound(next.begin(), next.end(), s,
+                                   [](const Child & c, const std::string & k) { return c.key < k; });
+        if (it != next.end() && it->key == s) return it->node.get();
+        Child c{s, std::make_unique<Node>()};
+        Node * out = c.node.get();
+        next.insert(it, std::move(c));
+        return out;
+    }
+
+    // 简拼位（单个字母）用：慢路径，按需扫一遍子节点。
     void children_by_initial(char ch, std::vector<Node *> * out) const {
-        for (const auto & kv : next) {
-            if (!kv.first.empty() && kv.first[0] == ch) out->push_back(kv.second.get());
+        for (const auto & c : next) {
+            if (!c.key.empty() && c.key[0] == ch) out->push_back(c.node.get());
         }
     }
 };
+
 
 Lexicon::Lexicon() : root_(std::make_unique<Node>()) {}
 Lexicon::~Lexicon() = default;
@@ -122,11 +148,7 @@ void Lexicon::insert(size_t idx) {
     Node * n = root_.get();
     for (const auto & s : e.py) {
         if (s.empty()) return;
-        auto & slot = n->next[s];
-        if (!slot) {
-            slot = std::make_unique<Node>();
-        }
-        n = slot.get();
+        n = n->get_or_create_child(s);
     }
     n->ids.push_back(static_cast<uint32_t>(idx));
 }
@@ -141,8 +163,7 @@ std::vector<const Entry *> Lexicon::lookup(const std::vector<std::string> & py) 
         std::vector<const Node *> next;
         for (const auto & alt : fuzzy_syllables(s)) {
             for (const Node * n : level) {
-                auto it = n->next.find(alt);
-                if (it != n->next.end()) next.push_back(it->second.get());
+                if (const Node * c = n->child(alt)) next.push_back(c);
             }
         }
         if (next.empty()) return out;
@@ -180,14 +201,12 @@ std::vector<const Entry *> Lexicon::lookup_exact_raw(const std::vector<std::stri
         if (!any_fuzzy) {
             // 直接按音节串查，一次哈希，无中间容器
             for (const Node * n : level) {
-                auto it = n->next.find(s);
-                if (it != n->next.end()) next.push_back(it->second.get());
+                if (const Node * c = n->child(s)) next.push_back(c);
             }
         } else {
             for (const auto & alt : fuzzy_syllables(s)) {
                 for (const Node * n : level) {
-                    auto it = n->next.find(alt);
-                    if (it != n->next.end()) next.push_back(it->second.get());
+                    if (const Node * c = n->child(alt)) next.push_back(c);
                 }
             }
         }
@@ -209,12 +228,15 @@ std::vector<const Entry *> Lexicon::lookup_syllable(const std::string & py) cons
     return lookup({py});
 }
 
-// 按词反查：遍历全部词条找同名（含多音字词的多个读音）。
-// 词库 13 万条，线性扫一遍约 1-2ms；反查是交互操作，不值得为它再建一张词→下标表。
+// 按词反查：走早已为 bump 建好的 word_index_（O(1) 定位，不再线性扫 40 万条）。
+// 多音字词会返回同名的多个不同读音条目。
 std::vector<const Entry *> Lexicon::lookup_word(const std::string & word) const {
     std::vector<const Entry *> out;
-    for (const auto & e : entries_) {
-        if (e.word == word) out.push_back(&e);
+    const auto it = word_index_.find(word);
+    if (it == word_index_.end()) return out;
+    out.reserve(it->second.size());
+    for (uint32_t idx : it->second) {
+        if (idx < entries_.size()) out.push_back(&entries_[idx]);
     }
     std::sort(out.begin(), out.end(), [](const Entry * a, const Entry * b) {
         if (a->weight != b->weight) return a->weight > b->weight;
@@ -233,8 +255,7 @@ std::vector<Hit> Lexicon::lookup_prefix(const std::vector<std::string> & py) con
         std::vector<const Node *> next;
         for (const auto & alt : fuzzy_syllables(py[i])) {
             for (const Node * n : level) {
-                auto it = n->next.find(alt);
-                if (it != n->next.end()) next.push_back(it->second.get());
+                if (const Node * c = n->child(alt)) next.push_back(c);
             }
         }
         if (next.empty()) break;
@@ -338,9 +359,8 @@ void Lexicon::abbrev_walk(const Node * n, const std::string & input, size_t pos,
         Syllable sy{};
         if (match_syllable(seg, 0, &sy) != len) continue;   // 必须恰好是完整合法音节
         for (const auto & alt : fuzzy_syllables(seg)) {
-            auto it = n->next.find(alt);
-            if (it != n->next.end()) {
-                abbrev_walk(it->second.get(), input, pos + len, depth + 1, out, seen, visits);
+            if (const Node * c = n->child(alt)) {
+                abbrev_walk(c, input, pos + len, depth + 1, out, seen, visits);
             }
         }
     }
@@ -377,6 +397,83 @@ void Lexicon::add_user(const Entry & e) {
     word_index_[entries_[idx].word].push_back(static_cast<uint32_t>(idx));
 }
 
+std::string Lexicon::user_entry_key(const Entry & e) {
+    std::string k = e.word;
+    for (const auto & p : e.py) {
+        k += '\x01';
+        k += p;
+    }
+    return k;
+}
+
+void Lexicon::set_user_baseline(std::vector<Entry> entries) {
+    user_base_.clear();
+    user_base_.reserve(entries.size() * 2);
+    for (auto & e : entries) user_base_[user_entry_key(e)] = std::move(e);
+}
+
+void Lexicon::snapshot_user_baseline() {
+    std::vector<Entry> es;
+    for (const auto & e : entries_) {
+        if (e.user || e.touched) es.push_back(e);
+    }
+    set_user_baseline(std::move(es));
+}
+
+void Lexicon::apply_user_entries(const std::vector<Entry> & entries) {
+    for (const auto & e : entries) {
+        bool merged = false;
+        const auto it = word_index_.find(e.word);
+        if (it != word_index_.end()) {
+            for (uint32_t idx : it->second) {
+                if (idx >= entries_.size()) continue;
+                Entry & cur = entries_[idx];
+                if (cur.py != e.py) continue;
+                // 磁盘是权威：权重与标志都以磁盘版本为准。
+                cur.weight = e.weight;
+                cur.user = e.user;
+                cur.touched = e.touched;
+                merged = true;
+                break;
+            }
+        }
+        if (merged) continue;
+        // 没有对应词条：原样追加，不经过 add_user —— add_user 会把 user
+        // 强置为 true，而 touched-only（flags=2）的条目不能白拿用户词加分。
+        entries_.push_back(e);
+        const size_t idx = entries_.size() - 1;
+        insert(idx);
+        word_index_[entries_[idx].word].push_back(static_cast<uint32_t>(idx));
+        // 热重载新增的词可能带来词库里还没出现过的音节；模糊音展开依赖
+        // syllable_set_，漏掉它会让新词在其他音节下漏匹配。
+        for (const auto & py : entries_[idx].py) syllable_set_.insert(py);
+        fuzzy_cache_.clear();
+    }
+}
+
+void Lexicon::add_delta_to_key(const std::string & key, double delta) {
+    if (delta == 0.0) return;
+    for (auto & e : entries_) {
+        if (user_entry_key(e) == key) {
+            e.weight += delta;
+            return;
+        }
+    }
+}
+
+void Lexicon::forget_user_entry(const std::string & word, const std::vector<std::string> & py) {
+    const auto it = word_index_.find(word);
+    if (it == word_index_.end()) return;
+    for (uint32_t idx : it->second) {
+        if (idx >= entries_.size()) continue;
+        Entry & cur = entries_[idx];
+        if (cur.py != py) continue;
+        cur.user = false;
+        cur.touched = false;
+        return;
+    }
+}
+
 bool Lexicon::contains(const std::string & word) const {
     return word_index_.find(word) != word_index_.end();
 }
@@ -406,6 +503,7 @@ size_t Lexicon::bump(const std::string & word, double delta) {
     for (uint32_t idx : it->second) {
         if (idx < entries_.size()) {
             entries_[idx].weight += delta;
+            pending_delta_[user_entry_key(entries_[idx])] += delta;
             // 标记「被动过」，让 save_user 也把它写盘 —— 否则对词库词
             // 的加权重启就丢（见 Entry::touched 的注释）。
             entries_[idx].touched = true;
@@ -415,7 +513,7 @@ size_t Lexicon::bump(const std::string & word, double delta) {
     return n;
 }
 
-// ---- 二进制格式（M2 做正式实现）----
+// ---- 二进制格式（MOLX v1）----
 namespace {
 constexpr char kMagic[4] = {'M', 'O', 'L', 'X'};
 constexpr uint32_t kVersion = 1;
@@ -484,6 +582,8 @@ bool Lexicon::save_user(const std::string & path) const {
 
 // 载入用户词库，追加进现有词表。文件不存在视为成功（首次运行没有用户词）。
 bool Lexicon::load_user(const std::string & path) {
+    user_base_.clear();
+    pending_delta_.clear();
     std::ifstream in(path, std::ios::binary);
     if (!in) return true;   // 没有用户词库不是错误
 
@@ -495,6 +595,8 @@ bool Lexicon::load_user(const std::string & path) {
     in.read(reinterpret_cast<char *>(&n), 4);
     if (!in) return false;
 
+    std::vector<Entry> loaded;
+    loaded.reserve(n);
     for (uint32_t k = 0; k < n; k++) {
         Entry e;
         uint32_t wl = 0;
@@ -520,6 +622,8 @@ bool Lexicon::load_user(const std::string & path) {
         e.user = (flags & 1) != 0;
         e.touched = (flags & 2) != 0;
         if (!in) return false;
+        // 基线要的是**文件里的内容**，所以在合并前进 loaded。
+        loaded.push_back(e);
 
         // 命中同词同拼音就覆盖权重，而不是追加一条。
         //
@@ -546,44 +650,84 @@ bool Lexicon::load_user(const std::string & path) {
         }
         if (!merged) add_user(e);
     }
+    // 基线 = 文件内容。内存里由 phrases.txt 等其它来源加的 user 词不在基线里，
+    // 保存时会作为「新增」合并进文件 —— 和原来的整文件写回行为一致。
+    set_user_baseline(std::move(loaded));
     return true;
 }
 
 
-bool Lexicon::load_file(const std::string & path) {
-    std::ifstream in(path, std::ios::binary);
+bool Lexicon::read_file_entries(const std::string & path, std::vector<Entry> & out) {
+    // 一次读进缓冲再解析：每条目原本要 4 次小 read（词长、词、拼音段、
+    // 权重/标志），39 万条就是上百万次 ifstream 调用。整文件读取之后
+    // 用 memcpy 解析，既快又便于做边界检查。
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
-    char magic[4];
-    in.read(magic, 4);
-    if (std::memcmp(magic, kMagic, 4) != 0) return false;
+    const std::streampos end_pos = in.tellg();
+    if (end_pos < 12) return false;               // magic + version + count
+    const size_t size = static_cast<size_t>(end_pos);
+    in.seekg(0, std::ios::beg);
+    std::vector<unsigned char> buf(size);
+    in.read(reinterpret_cast<char *>(buf.data()), static_cast<std::streamsize>(size));
+    if (!in || in.gcount() != static_cast<std::streamsize>(size)) return false;
+
+    const unsigned char * p = buf.data();
+    const unsigned char * const end = p + buf.size();
+    auto need = [&](size_t n) { return static_cast<size_t>(end - p) >= n; };
+    auto get_u32 = [&](uint32_t & v) {
+        if (!need(4)) return false;
+        std::memcpy(&v, p, 4);
+        p += 4;
+        return true;
+    };
+
+    if (std::memcmp(p, kMagic, 4) != 0) return false;
+    p += 4;
     uint32_t ver = 0, n = 0;
-    in.read(reinterpret_cast<char *>(&ver), 4);
-    in.read(reinterpret_cast<char *>(&n), 4);
-    if (ver != kVersion) return false;
+    if (!get_u32(ver) || !get_u32(n) || ver != kVersion) return false;
+    // 每条最少 4(wl)+4(pn)+8(weight)+1(flag)=17 字节；先挡住坏 count，
+    // 否则 reserve 一个离谱的大数组会把宿主进程拖死。
+    if (static_cast<size_t>(n) > (buf.size() - 12) / 17) return false;
+
     std::vector<Entry> es;
     es.reserve(n);
     for (uint32_t i = 0; i < n; i++) {
         Entry e;
         uint32_t wl = 0;
-        in.read(reinterpret_cast<char *>(&wl), 4);
-        e.word.resize(wl);
-        in.read(&e.word[0], wl);
+        if (!get_u32(wl) || wl > 512 || !need(wl)) return false;
+        e.word.assign(reinterpret_cast<const char *>(p), wl);
+        p += wl;
+
         uint32_t pn = 0;
-        in.read(reinterpret_cast<char *>(&pn), 4);
+        if (!get_u32(pn) || pn > 64) return false;
         e.py.resize(pn);
         for (uint32_t j = 0; j < pn; j++) {
             uint32_t sl = 0;
-            in.read(reinterpret_cast<char *>(&sl), 4);
-            e.py[j].resize(sl);
-            in.read(&e.py[j][0], sl);
+            if (!get_u32(sl) || sl > 64 || !need(sl)) return false;
+            e.py[j].assign(reinterpret_cast<const char *>(p), sl);
+            p += sl;
         }
-        in.read(reinterpret_cast<char *>(&e.weight), sizeof(double));
+
+        if (!need(8)) return false;
+        std::memcpy(&e.weight, p, 8);
+        p += 8;
         uint8_t u = 0;
-        in.read(reinterpret_cast<char *>(&u), 1);
-        e.user = u != 0;
-        if (!in) return false;
+        if (!need(1)) return false;
+        u = *p++;
+        // 标志位：bit0 = user，bit1 = touched。以前只读 bit0 写成
+        // `user = u != 0`，touched-only 的条目（flags=2）被当成 user=true，
+        // 一加载就白拿 +9 的用户词加分 —— 排序会被静默带偏。
+        e.user = (u & 1) != 0;
+        e.touched = (u & 2) != 0;
         es.push_back(std::move(e));
     }
+    out = std::move(es);
+    return true;
+}
+
+bool Lexicon::load_file(const std::string & path) {
+    std::vector<Entry> es;
+    if (!read_file_entries(path, es)) return false;
     load(std::move(es));
     return true;
 }

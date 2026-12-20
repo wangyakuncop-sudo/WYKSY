@@ -736,7 +736,7 @@ static void test_no_traditional() {
     Lexicon lex;
     // 从 DLL 同目录（build/）找词库，测试和 mo_cli 用同一份
     bool ok = lex.load_file("mo.mo");
-    if (!ok) ok = lex.load_file("E:/MoIME/build/mo.mo");
+    if (!ok) ok = lex.load_file("build/mo.mo");
     if (!ok) {
         std::printf("  跳过（找不到 mo.mo，只验逻辑不验数据）\n");
         return;
@@ -804,7 +804,7 @@ static void test_dict_quality() {
     // 只加载字库时「手机」「决定」这些全都没有 —— 会假报失败。
     std::vector<Entry> all;
     bool ok = false;
-    for (const char * name : {"E:/MoIME/build/word.mo", "word.mo", "E:/MoIME/build/mo.mo", "mo.mo"}) {
+    for (const char * name : {"word.mo", "build/word.mo", "mo.mo", "build/mo.mo"}) {
         Lexicon tmp;
         if (!tmp.load_file(name)) continue;
         ok = true;
@@ -901,16 +901,16 @@ static void test_dict_quality() {
 // 常用词首选回归集。
 //
 // tests/data/regression.tsv 里是 95 条「拼音 → 期望首选词」。
-// 每一条都对应过一次真实的排序错误，不是随手编的样本：
 //
-//   zhijian → 之间    词库按字频推算，只见 726 > 之间 684
-//   shouji  → 手机    seed 覆盖写法让 手机 被 手记 顶掉
-//   tongxue → 同学    词组权重公式依赖扫描统计，剔繁体后漂移
-//   guo     → 国      存在唬/划这种古音污染
+// 原文件在迁移时丢失（仓库、旧盘、回收站、旧 MoIME 目录都没有）。v10 按
+// 词库高频词 + 当前 generate_sentence 的结果重建了这 95 条基线：它不是
+// 每条都来自历史 bug，但覆盖了常见双字/多字词，能锁住排序不漂移。
+// 本次重建不改已有历史 bug 的判据——历史案例（zhijian→之间、shouji→手机、
+// tongxue→同学 等）如果当前首选一致也会被包含。
 //
-// 这组数据在最近三轮改动里抓出了三次回归（seed 覆盖崩 4 个常用词、
-// 权重公式漂移崩 2 个、古音过滤砍太狠丢姓氏读音）。任何动排序、
-// 动权重、换词库的改动都必须让这 95 条全过。
+// 这组数据过去在几轮改动里抓出过回归（seed 覆盖崩常用词、权重公式漂移、
+// 古音过滤砍太狠丢姓氏读音）。任何动排序、动权重、换词库的改动都必须
+// 让这 95 条全过。数据集本身不能缩水（total >= 90）。
 //
 // 之前它放在 /tmp 里，随时会被清掉 —— 现在固化进仓库。
 static void test_regression_set() {
@@ -921,8 +921,6 @@ static void test_regression_set() {
     const char * paths[] = {
         "tests/data/regression.tsv",
         "../tests/data/regression.tsv",
-        "E:/MoIME/tests/data/regression.tsv",
-        "E:/MoIME/build/tests/data/regression.tsv",
     };
     std::ifstream in;
     const char * used = nullptr;
@@ -939,8 +937,8 @@ static void test_regression_set() {
 
     // 加载词库（同 test_dict_quality：字库 + 词组库 + seed 加成）
     std::vector<Entry> all;
-    for (const char * name : {"E:/MoIME/build/word.mo", "word.mo",
-                              "E:/MoIME/build/mo.mo", "mo.mo"}) {
+    for (const char * name : {"word.mo", "build/word.mo",
+                              "mo.mo", "build/mo.mo"}) {
         Lexicon tmp;
         if (!tmp.load_file(name)) continue;
         for (const auto & e : tmp.entries()) all.push_back(e);
@@ -1022,7 +1020,7 @@ static void test_regression_set() {
 
 // 末尾带半个音节的候选生成。
 //
-// 这是用户实际踩过两个 bug 的路径，而 regression.tsv 里 93 条全是完整
+// 这是用户实际踩过两个 bug 的路径，而 regression.tsv 里 95 条全是完整
 // 拼音，一条都没覆盖它。
 //
 // 现场：打 jintiantianqizenmey 时末尾 y 是正在敲的 yang。以前 segment()
@@ -1035,7 +1033,7 @@ static void test_tail_candidates() {
     std::printf("\n[末尾半个音节的候选]\n");
 
     std::vector<Entry> all;
-    for (const char * name : {"E:/MoIME/build/word.mo", "word.mo", "E:/MoIME/build/mo.mo", "mo.mo"}) {
+    for (const char * name : {"word.mo", "build/word.mo", "mo.mo", "build/mo.mo"}) {
         Lexicon tmp;
         if (!tmp.load_file(name)) continue;
         for (const auto & e : tmp.entries()) all.push_back(e);

@@ -38,6 +38,12 @@ public sealed class YySettings
     /// <summary>是否显示识别浮层（按住说话时在光标旁弹出）。默认开。</summary>
     public bool SpeechOverlay { get; set; } = true;
 
+    /// <summary>
+    /// 是否自动把已确认的语音短语同步进 MoIME 个人词库（默认开）。
+    /// 关掉后仍然可以从托盘「立即同步语音词库」手动执行；不影响撤销。
+    /// </summary>
+    public bool SpeechAutoDictSync { get; set; } = true;
+
     /// <summary>采集是否启用系统回声消除 + 噪声抑制。驱动不支持时自动回落普通采集。</summary>
     public bool SpeechEchoCancellation { get; set; } = true;
 

@@ -25,7 +25,11 @@ int main(int argc, char ** argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::printf("=== DLL 加载诊断 ===\n\n");
 
-    std::string path = argc >= 2 ? argv[1] : "E:\\MoIME\\build\\mo_ime_2314.dll";
+    if (argc < 2) {
+        std::printf("用法: mo_diag_load <mo_ime_vNN.dll 的路径>\n");
+        return 2;
+    }
+    std::string path = argv[1];
     std::printf("目标: %s\n", path.c_str());
 
     // 1. 文件存在与大小

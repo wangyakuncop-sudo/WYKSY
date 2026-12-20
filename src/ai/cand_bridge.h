@@ -46,4 +46,11 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
 // 白花在每次按键上。
 bool rerank_enabled();
 
+// 覆盖度安全阀：若重排结果的首位覆盖的音节数少于原首位，把原首位恢复。
+// 用于防止模型被上文带偏，把只覆盖末音节的单字（如「啊」）提到整句
+// 候选前面；纯函数，可直接单测。
+std::vector<engine::Candidate> guard_top_coverage(
+    const std::vector<engine::Candidate> & original,
+    std::vector<engine::Candidate> ranked);
+
 }  // namespace mo::ai

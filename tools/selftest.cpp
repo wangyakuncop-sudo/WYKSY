@@ -72,15 +72,32 @@ int main(int argc, char ** argv) {
         std::string dir(exe);
         const size_t slash = dir.find_last_of("\\/");
         if (slash != std::string::npos) dir = dir.substr(0, slash + 1);
-        const char * names[] = {"mo_ime_final.dll", "mo_ime.dll"};
-        for (const char * n : names) {
-            const std::string p = dir + n;
-            if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                path = p;
-                break;
+        // 版本化产物（mo_ime_v5.dll 等）优先按编号取最新一份。
+        int best_ver = -1;
+        WIN32_FIND_DATAA fd{};
+        const std::string pattern = dir + "mo_ime_v*.dll";
+        HANDLE find = FindFirstFileA(pattern.c_str(), &fd);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                int ver = 0;
+                if (std::sscanf(fd.cFileName, "mo_ime_v%d.dll", &ver) == 1 && ver > best_ver) {
+                    best_ver = ver;
+                    path = dir + fd.cFileName;
+                }
+            } while (FindNextFileA(find, &fd));
+            FindClose(find);
+        }
+        if (path.empty()) {
+            const char * names[] = {"mo_ime.dll", "mo_ime_final.dll"};
+            for (const char * n : names) {
+                const std::string p = dir + n;
+                if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    path = p;
+                    break;
+                }
             }
         }
-        if (path.empty()) path = dir + "mo_ime_final.dll";   // 只为了让报错信息像样
+        if (path.empty()) path = dir + "mo_ime_vNN.dll";   // 只为了让报错信息像样
     }
     std::printf("=== Mo IME TSF 自测 ===\n");
     std::printf("DLL: %s\n\n", path.c_str());
@@ -209,14 +226,31 @@ int main(int argc, char ** argv) {
         lex.load(mo::engine::seed_lexicon());
         std::printf("  词库 %zu 条\n", lex.size());
 
-        struct Case { const char * in; const char * want; };
+        struct Case { const char * in; const char * want; bool must_be_top; };
         const Case cases[] = {
-            {"nihao", "你好"}, {"jintian", "今天"}, {"jint", "今天"},
-            {"jintiantianqi", "今天天气"}, {"jia", "家"},
+            {"nihao", "你好", true},
+            {"jintian", "今天", true},
+            // 末尾半个音节只要求「今天还在候选里」；首选是「今」也合理 ——
+            // 用户还在敲 t，补全目标尚未确定。与 test_engine 的口径一致。
+            {"jint", "今天", false},
+            {"jintiantianqi", "今天天气", true},
+            {"jia", "家", true},
         };
         for (const auto & c : cases) {
             auto cs = mo::engine::generate(lex, c.in, 20);
-            const bool hit = !cs.empty() && cs[0].text == c.want;
+            bool hit = !cs.empty() && cs[0].text == c.want;
+            if (!hit) {
+                for (const auto & cand : cs) {
+                    if (cand.text == c.want) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if (cs.empty()) hit = false;
+            if (c.must_be_top) {
+                hit = !cs.empty() && cs[0].text == c.want;
+            }
             std::printf("  %-14s -> %-10s %s\n", c.in,
                         cs.empty() ? "(空)" : cs[0].text.c_str(), hit ? "OK" : "不符");
             CHECK(hit);

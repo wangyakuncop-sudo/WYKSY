@@ -46,6 +46,7 @@ internal static class Program
 
                 // 被别的程序调用的一次性语音输入（按一下开始、说完自动结束、一行 JSON 出文本）
                 "voice" => VoiceCommand.Run(rest),
+                "dict" => DictCommand.Run(rest),
                 "key" => KeyCommand.Run(rest),
                 "autostart" => AutoStartCommand.Run(rest),
                 _ => Unknown(cmd),
@@ -88,6 +89,14 @@ internal static class Program
               yy autostart status                   看注册表与 settings.json 的当前状态
               yy autostart on [--exe <YY.exe>]      开启（默认自动找 dist\YY.exe）
               yy autostart off                      关闭
+
+            语音词库（由 MoIME 的 mo_dict_sync.exe 完成；不依赖 Python）：
+              yy dict sync [--dry-run] [--json]     立即同步已确认短语到个人词库
+              yy dict status [--json]               上次同步时间/结果/能否撤销
+              yy dict undo [--json]                 撤销上一次语音学习
+              yy dict hotwords                      重建本地识别热词表并打印路径
+              yy dict pending                       打印待确认新词列表路径与条数
+              yy dict where                         打印 mo_dict_sync.exe 的定位结果
 
             语音输入（给别的程序调用的一次性接口）：
               yy voice once [--max-ms N] [--silence-ms N] [--app id] [--key K] [--no-json]

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -45,7 +46,7 @@ public static class PhraseSink
     ///
     /// 失败静默：这是个附属功能，磁盘满 / 权限不足都不该影响语音主流程。
     /// </summary>
-    public static void RecordConfirmed(string text)
+    public static void RecordConfirmed(string text, int targetPid = 0)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
 
@@ -62,7 +63,17 @@ public static class PhraseSink
                 if (one.Length == 0) return;
 
                 // 带时间戳：下游能据此判断「最近说过什么」，也能去重。
-                var line = DateTime.Now.ToString("HH:mm:ss") + "\t" + one + "\n";
+                // 带上目标进程：拼音输入法的语音上文只取「注入进本进程」的
+                // 短语，别的窗口说的内容不串进来。旧格式（没有后两列）仍可读。
+                var line = DateTime.Now.ToString("HH:mm:ss") + "\t" + one;
+                if (targetPid > 0)
+                {
+                    var app = "";
+                    try { app = Process.GetProcessById(targetPid).ProcessName; }
+                    catch { /* 进程可能已退出；名字不是必需的 */ }
+                    line += "\t" + targetPid + "\t" + app;
+                }
+                line += "\n";
                 File.AppendAllText(path, line, new UTF8Encoding(false));
 
                 PruneOld();

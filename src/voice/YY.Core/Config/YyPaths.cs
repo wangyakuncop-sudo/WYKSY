@@ -23,4 +23,7 @@ public static class YyPaths
 
     /// <summary>本地流式 ASR 模型目录（sherpa-onnx streaming zipformer zh-14M int8）。</summary>
     public static string ModelsDir => Path.Combine(RootDir, "models", "asr-zh");
+
+    /// <summary>本地流式识别的热词表（从 MoIME 个人词库生成；不存在表示不启用）。</summary>
+    public static string HotwordsPath => Path.Combine(RootDir, "hotwords.txt");
 }

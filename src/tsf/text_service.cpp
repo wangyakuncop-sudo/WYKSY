@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <new>
 #include <unordered_map>
@@ -23,6 +24,8 @@
 #include "tsf/dll_main.h"
 #include "tsf/display_attribute.h"
 #include "tsf/usage_log.h"
+#include "tsf/voice_context.h"
+#include "userdict/store.h"
 
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "ole32.lib")
@@ -555,8 +558,8 @@ void TextService::load_lexicon() {
     // seed 里出现多次时，几条 Entry 同时进树，lookup 返回一堆同词候选，
     // dedup 只按 text 留第一条，权重高的不一定在前。
     std::unordered_map<std::string, size_t> seen;
-    auto add_layer = [&](const auto & src, bool authoritative) {
-        for (const auto & e : src) {
+    auto add_layer = [&](auto && src, bool authoritative) {
+        for (auto & e : src) {
             std::string key = e.word;
             for (const auto & p : e.py) {
                 key += '\x01';
@@ -575,9 +578,9 @@ void TextService::load_lexicon() {
                 // 而「这是」实际使用远多于「这时」。它只吃亏在没被词库收录。
                 //
                 // 乘 3 之后 2700 > 2080，排序正常。
-                Entry copy = e;
-                if (authoritative) copy.weight = e.weight * 3.0;
-                all.push_back(copy);
+                // 词条本身不再被别处使用，直接移动，省几十万次字符串拷贝。
+                if (authoritative) e.weight *= 3.0;
+                all.push_back(std::move(e));
             } else if (authoritative) {
                 // seed 层：不直接覆盖，而是取 max(seed, 词库) × 加成。
                 //
@@ -612,22 +615,24 @@ void TextService::load_lexicon() {
                     all[it->second].weight = seeded;
                 }
             } else if (e.weight > all[it->second].weight) {
-                all[it->second] = e;
+                all[it->second] = std::move(e);
             }
         }
     };
 
     for (const wchar_t * name : {L"mo.mo", L"word.mo"}) {
         const std::wstring full = dir + name;
-        Lexicon tmp;
+        std::vector<Entry> loaded;
         const ULONGLONG t0 = GetTickCount64();
-        if (!tmp.load_file(to_narrow(full))) {
+        // 只读词条，不建临时前缀树。后面合并完 all 再一次性 load：
+        // 以前每份词库各建一次 39 万词的树，随即丢掉，纯浪费几百毫秒。
+        if (!Lexicon::read_file_entries(to_narrow(full), loaded)) {
             rt_log("load_dict %ls: FAIL\n", full.c_str());
             continue;
         }
         rt_log("load_dict %ls: OK (%zu entries, %llu ms)\n", full.c_str(),
-               tmp.entries().size(), static_cast<unsigned long long>(GetTickCount64() - t0));
-        add_layer(tmp.entries(), false);
+               loaded.size(), static_cast<unsigned long long>(GetTickCount64() - t0));
+        add_layer(loaded, false);
     }
 
     // seed 层：高频口语组合（我是/我的/名字/请问…）。
@@ -635,14 +640,14 @@ void TextService::load_lexicon() {
     // 之前这里没有这一层 —— 词库是 CC-CEDICT 词典，不收「我是」这类
     // 代词组合，所以 woshi 只能出「卧式」。mo_cli 里加载了 seed，
     // 输入法却没加载，两边结果完全不一样。
-    const auto seed = seed_lexicon();
+    auto seed = seed_lexicon();
     rt_log("seed: %zu entries\n", seed.size());
     add_layer(seed, true);   // seed 权威：手写权重压过字频推算
 
     if (!all.empty()) {
         // 整段计时：这是注入到每个进程都要付一次的固定成本。
         // 输入法 DLL 被 TSF 加载进每个有输入框的进程，每个进程都建一遍
-        // 13 万条的前缀树 —— 不比出来就不知道这笔账有多重。
+        // 约 40 万条的前缀树 —— 不比出来就不知道这笔账有多重。
         const ULONGLONG t_load = GetTickCount64();
         lex->load(std::move(all));
 
@@ -773,6 +778,7 @@ void TextService::load_lexicon() {
         rt_log("lexicon ready: %zu entries (build tree %llu ms)\n", lex->size(),
                static_cast<unsigned long long>(GetTickCount64() - t_load));
         lex_ = std::move(lex);
+        remember_user_dict_stamp();
     } else {
         // 词库加载失败不能崩，但要让用户能看出来：没有候选窗就是这个词库没读到。
         rt_log("lexicon NOT loaded (词库缺失，候选窗不会有内容)\n");
@@ -820,7 +826,9 @@ STDMETHODIMP TextService::Deactivate() {
 
 // ---------------------------------------------------------------- 按键
 
-STDMETHODIMP TextService::OnSetFocus(BOOL /*fForeground*/) {
+STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
+    // 焦点进入时检查一次 user.mo（别的窗口/语音同步可能刚写入）。
+    if (fForeground) maybe_reload_user_dict(true);
     // 必须返回 TRUE。返回 S_OK（== 0 == FALSE）会被 TSF 当成「我不处理焦点」，
     // 之后这个 sink 就再也不收按键了 —— 表现为输入法打一个字就失效。
     return TRUE;
@@ -1425,6 +1433,12 @@ void TextService::update_candidates() {
         load_lexicon();
     }
 
+    // 每次开始/更新候选前廉价检查一次 user.mo 是否被别的写入方改过
+    //（函数内部按秒节流，不是每个按键都 stat）。语音同步工具在后台
+    // 写完，用户切回来直接打下一个词就能用上新词，不必重启宿主。
+    maybe_reload_user_dict(false);
+    refresh_voice_context();
+
     if (!lex_ || input_.empty()) {
         // 这里返回是最容易被忽视的一条路：词库为空或 input_ 为空时，
         // 候选永远不会有，候选窗也就不显示。之前只在正常路径打日志，
@@ -1549,6 +1563,18 @@ void TextService::update_candidates() {
                 }
             }
         }
+        // 近期语音短语作为补充上文：只在宿主光标上文读不到（或不足 2 字）
+        // 时使用。语音是在同一个进程里写进去的，时间近（默认 30 分钟）且
+        // 进程匹配，比旧的 commit_history 更贴近用户当前在写什么。
+        if (rctx.host_context.empty() && !voice_context_.empty()) {
+            rctx.host_context = voice_context_;
+            static int logged_voice_ctx = 0;
+            if (logged_voice_ctx < 100) {
+                rt_log("voice_context: len=%zu (补充 host_context)\n", rctx.host_context.size());
+                logged_voice_ctx++;
+            }
+        }
+
         // 触发词候选（日期/时间/星期）不参与重排。
         //
         // 它们是 consume==0 的「非拼音候选」，preedit 也和拼音对不上。
@@ -2516,33 +2542,80 @@ std::wstring TextService::user_dict_path_legacy() const {
     return dll_dir() + L"user.mo";
 }
 
+namespace {
+// user.mo 的 mtime+size 指纹。用来判断别的进程是否改过文件。
+unsigned long long file_stamp(const std::wstring & p) {
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return 0;
+    const unsigned long long t =
+        (static_cast<unsigned long long>(d.ftLastWriteTime.dwHighDateTime) << 32) |
+        d.ftLastWriteTime.dwLowDateTime;
+    const unsigned long long sz =
+        (static_cast<unsigned long long>(d.nFileSizeHigh) << 32) | d.nFileSizeLow;
+    return t ^ (sz * 1099511628211ULL);
+}
+}  // namespace
+
+void TextService::remember_user_dict_stamp() {
+    user_dict_stamp_ = file_stamp(user_dict_path());
+    user_dict_checked_at_ = GetTickCount64();
+}
+
+// 热重载用户词库。按秒节流（force=true 用于焦点变化时立即检查）。
+//
+// 只重读 user.mo（几百条），不动基础词库/前缀树；磁盘上新增的词走
+// add_user 追加，权重变化走原条目覆盖。下一次 update_candidates 会
+// 用新词库重新算候选。
+void TextService::maybe_reload_user_dict(bool force) {
+    if (!lex_) return;
+    const unsigned long long now = GetTickCount64();
+    if (!force && now - user_dict_checked_at_ < 1000) return;
+    user_dict_checked_at_ = now;
+
+    const std::wstring p = user_dict_path();
+    const unsigned long long st = file_stamp(p);
+    if (st == 0 || st == user_dict_stamp_) return;
+
+    // reload_into 内部重新读盘并更新基线。失败（损坏/锁超时）就保留
+    // 内存现状，不改 user_dict_stamp_ —— 下次还会重试。
+    if (mo::userdict::reload_into(p, *lex_)) {
+        user_dict_stamp_ = st;
+        rt_log("user_dict: 检测到外部更新，已增量重载\n");
+    } else {
+        rt_log("user_dict: 外部更新重载失败（保留内存版本）\n");
+    }
+}
+
+// 刷新近期语音上下文。最多每 2 秒读一次盘/目录。
+void TextService::refresh_voice_context() {
+    const unsigned long long now = GetTickCount64();
+    if (now - voice_ctx_checked_at_ < 2000) return;
+    voice_ctx_checked_at_ = now;
+
+    const std::wstring dir = default_voice_phrases_dir();
+    if (dir.empty()) return;
+    const int64_t now_s = static_cast<int64_t>(std::time(nullptr));
+    const auto phrases = recent_voice_phrases(dir, now_s, /*ttl_seconds=*/1800,
+                                               static_cast<int>(GetCurrentProcessId()), 2);
+    voice_context_ = voice_context_text(phrases, /*max_phrases=*/3);
+}
+
 void TextService::save_user_dict() {
     if (!lex_) return;
     const std::wstring p = user_dict_path();
 
-    // 写前备份：save_user 是「整个文件重写」，写一半崩了就全没了。
+    // 统一处理：跨进程锁 → 读磁盘最新 → 按「基线→当前」增量合并 →
+    // 备份 → 临时文件原子替换 → 结果写回内存与基线。
     //
-    // 用户词库是累积资产 —— 打了几个月才养出来的词，一次写坏就清空。
-    // 而 load_user 失败时只退到 legacy 文件、再失败就当首次运行，
-    // **不会报错也不会恢复**，用户根本不知道自己的词没了。
-    //
-    // 代价：每次写盘多一次 CopyFile（几百字节到几十 KB）。写盘本来
-    // 就是攒够 3 次才做一次，这个开销可以忽略。
-    {
-        const std::wstring bak = p + L".bak";
-        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            if (!CopyFileW(p.c_str(), bak.c_str(), FALSE)) {
-                rt_log("user_dict: 备份失败（继续写）\n");
-            }
-        }
-    }
-
-    if (!lex_->save_user(to_narrow(p))) {
+    // 不再直接 lex_->save_user(p)：那会把本进程内存里的整份用户词覆盖
+    // 到磁盘，另一个宿主进程刚学的词/语音同步工具刚写的词会丢。
+    if (!mo::userdict::save_merged(p, *lex_)) {
         rt_log("user_dict: save FAILED %ls\n", p.c_str());
-        return;
+        return;   // 不重置 pending，下次还会重试
     }
-    rt_log("user_dict: saved (%u learns pending flushed)\n", learn_pending_);
     learn_pending_ = 0;
+    remember_user_dict_stamp();
+    rt_log("user_dict: merged+saved\n");
 }
 
 // 把待落盘的学习立刻写盘（有 pending 才写，避免无谓 IO）。
@@ -2948,7 +3021,11 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext * pic, TfEditCookie ecReadOnly,
     return S_OK;
 }
 
-STDMETHODIMP TextService::OnSetThreadFocus() { return S_OK; }
+STDMETHODIMP TextService::OnSetThreadFocus() {
+    maybe_reload_user_dict(true);
+    refresh_voice_context();
+    return S_OK;
+}
 STDMETHODIMP TextService::OnKillThreadFocus() { return S_OK; }
 
 // ------------------------------------------------ ITfThreadMgrEventSink
@@ -2996,6 +3073,10 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr * pdimFocus,
                                      ITfDocumentMgr * pdimPrevFocus) {
     if (trace_noisy()) rt_log("ThreadMgr.OnSetFocus: focus=%p prev=%p state=%d\n", reinterpret_cast<void *>(pdimFocus),
            reinterpret_cast<void *>(pdimPrevFocus), static_cast<int>(state_));
+
+    // 焦点进入新文档时检查用户词库/语音上下文（别的进程可能刚写完）。
+    maybe_reload_user_dict(true);
+    refresh_voice_context();
 
     // 先用旧 context 把组合串收掉，再换新的 —— 顺序倒了就收不干净
     if (state_ == State::Composing) cancel_composition();

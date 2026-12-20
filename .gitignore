@@ -11,6 +11,10 @@
 *.exp
 .vs/
 
+# Python 缓存
+**/__pycache__/
+*.pyc
+
 # 测试运行产物
 test_*.mo
 test_settings.ini

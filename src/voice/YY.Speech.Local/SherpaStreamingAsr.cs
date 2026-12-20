@@ -45,6 +45,82 @@ public sealed class SherpaStreamingAsr : IStreamingAsr
     private Task<bool>? _warmUp;
     private bool _disposed;
 
+    /// <summary>热词表路径（由宿主从 MoIME 个人词库生成；空 = 不启用热词）。</summary>
+    private string? _hotwordsPath;
+
+    /// <summary>载入 recognizer 时热词表的指纹（路径+时间+长度）；变了就重载。</summary>
+    private string _loadedHotwordsKey = string.Empty;
+
+    /// <summary>
+    /// 可选热词表。热词需要 modified_beam_search；没有热词时保持 greedy_search
+    /// （原来的低延迟路径不变）。
+    /// </summary>
+    public SherpaStreamingAsr(string? hotwordsPath = null)
+    {
+        _hotwordsPath = hotwordsPath;
+    }
+
+    /// <summary>更新热词表路径。真正重载在下一轮开始前由 <see cref="RefreshConfiguration"/> 触发。</summary>
+    public void SetHotwords(string? hotwordsPath)
+    {
+        lock (_sync)
+        {
+            _hotwordsPath = hotwordsPath;
+        }
+    }
+
+    private static string HotwordsKey(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return string.Empty;
+            return path + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// 新一轮开始前检查热词表是否变化；变了就丢弃旧 recognizer（已停掉上一轮）
+    /// 并在下一轮重新加载。只在两轮之间调用，不会碰正在解码的 stream。
+    /// </summary>
+    public void RefreshConfiguration()
+    {
+        string key;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            key = HotwordsKey(_hotwordsPath);
+            if (key == _loadedHotwordsKey) return;
+        }
+
+        StopRound(joinMs: 500);
+
+        SherpaOnnx.OnlineRecognizer? old;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            key = HotwordsKey(_hotwordsPath);
+            if (key == _loadedHotwordsKey) return;
+            old = _recognizer;
+            _recognizer = null;
+            _modelDir = null;
+            _warmUp = null;
+        }
+
+        try
+        {
+            old?.Dispose();
+        }
+        catch
+        {
+        }
+    }
+
     private long _lastPartialAt;
     private string _lastText = string.Empty;
 
@@ -105,6 +181,13 @@ public sealed class SherpaStreamingAsr : IStreamingAsr
                 return false;
             }
 
+            string? hotwords;
+            lock (_sync)
+            {
+                hotwords = _hotwordsPath;
+            }
+            var useHotwords = !string.IsNullOrWhiteSpace(hotwords) && File.Exists(hotwords);
+
             var config = new SherpaOnnx.OnlineRecognizerConfig
             {
                 FeatConfig = new SherpaOnnx.FeatureConfig { SampleRate = SampleRate, FeatureDim = 80 },
@@ -121,13 +204,24 @@ public sealed class SherpaStreamingAsr : IStreamingAsr
                     Provider = "cpu",
                     Debug = 0,
                 },
-                DecodingMethod = "greedy_search",
+                // 没有热词：保持原来的 greedy_search（最低延迟）。
+                // 有热词：sherpa 的热词只支持 modified_beam_search，且必须是
+                // transducer；本模型正是 streaming zipformer，tokens 是中文单字
+                // （cjkchar）。
+                DecodingMethod = useHotwords ? "modified_beam_search" : "greedy_search",
                 MaxActivePaths = 4,
                 EnableEndpoint = 1,
                 Rule1MinTrailingSilence = 2.4f,
                 Rule2MinTrailingSilence = 1.2f,
                 Rule3MinUtteranceLength = 20f,
             };
+            if (useHotwords && hotwords is not null)
+            {
+                config.HotwordsFile = hotwords;
+                config.HotwordsScore = 2.0f;
+                config.ModelConfig.ModelingUnit = "cjkchar";
+                config.ModelConfig.ModelType = "zipformer";
+            }
 
             var recognizer = new SherpaOnnx.OnlineRecognizer(config);
 
@@ -142,6 +236,7 @@ public sealed class SherpaStreamingAsr : IStreamingAsr
 
                 _recognizer = recognizer;
                 _modelDir = dir;
+                _loadedHotwordsKey = HotwordsKey(hotwords);
             }
 
             return true;

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using YY.Core.Config;
 using YY.Core.Diagnostics;
+using YY.Core.Speech;
 using YY.Speech.Local;
 
 namespace YY.Cli;
@@ -35,7 +36,7 @@ internal static class VoiceHost
 
         // ── 本地流式预览：进程级、所有句子共用 ─────────────
         var modelDir = ModelLocator.Find();
-        var preview = opt.Preview && modelDir is not null ? new SherpaStreamingAsr() : null;
+        var preview = opt.Preview && modelDir is not null ? new SherpaStreamingAsr(HotwordList.Build()) : null;
 
         using var previewGuard = (IDisposable?)preview;
 

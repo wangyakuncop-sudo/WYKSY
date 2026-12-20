@@ -41,6 +41,16 @@ public partial class App : Application
     private MenuItem? _speechToggle;
     private MenuItem? _autoStartToggle;
 
+    // 语音词库同步（mo_dict_sync.exe）的托盘项与自动定时器。
+    private MenuItem? _dictSyncStatus;
+    private MenuItem? _dictSyncNow;
+    private MenuItem? _dictUndo;
+    private MenuItem? _dictAutoToggle;
+    private MenuItem? _dictPendingItem;
+    private DispatcherTimer? _dictSyncTimer;
+    private bool _dictSyncRunning;
+    private SherpaStreamingAsr? _localSherpa;
+
     /// <summary>开机自启（<c>--autostart</c>）：静默启动，不弹气泡。</summary>
     private bool _autoStart;
 
@@ -101,7 +111,10 @@ public partial class App : Application
         // ⑨ 语音
         SetupSpeech();
 
-        // ⑩ 自检：本地模型是否就位、云端 Key 是否已配置（只记有无，绝不记原文）。
+        // ⑩ 语音词库同步：启动时追平一次，之后定时检查（短语有新内容才跑）。
+        StartDictSync();
+
+        // ⑪ 自检：本地模型是否就位、云端 Key 是否已配置（只记有无，绝不记原文）。
         LogStartupState();
 
         // 正常启动弹一条气泡提示热键；开机自启保持静默。
@@ -195,6 +208,9 @@ public partial class App : Application
     {
         _trayMenu ??= BuildTrayMenu();
 
+        // 菜单打开时刷新一次「上次同步 / 可否撤销」（helper 只读状态，不加载词库）
+        _ = RefreshDictStatusAsync();
+
         if (_speechToggle is not null)
         {
             _speechToggle.IsChecked = _settings.SpeechEnabled;
@@ -203,6 +219,11 @@ public partial class App : Application
         if (_autoStartToggle is not null)
         {
             _autoStartToggle.IsChecked = _settings.AutoStart;
+        }
+
+        if (_dictAutoToggle is not null)
+        {
+            _dictAutoToggle.IsChecked = _settings.SpeechAutoDictSync;
         }
 
         // ⚠️ 必须**延后一拍**再打开。
@@ -246,6 +267,37 @@ public partial class App : Application
 
         _speechToggle.Click += (_, _) => ToggleSpeech();
         menu.Items.Add(_speechToggle);
+
+        menu.Items.Add(new Separator());
+
+        _dictSyncStatus = new MenuItem
+        {
+            Header = "语音词库：检查中…",
+            IsEnabled = false,
+        };
+        menu.Items.Add(_dictSyncStatus);
+
+        _dictSyncNow = NewMenuItem("立即同步语音词库", () => _ = MaybeSyncVoiceDictAsync(false));
+        menu.Items.Add(_dictSyncNow);
+
+        _dictUndo = NewMenuItem("撤销上次语音学习", () => _ = UndoVoiceDictAsync());
+        _dictUndo.IsEnabled = false;
+        menu.Items.Add(_dictUndo);
+
+        _dictAutoToggle = new MenuItem
+        {
+            Header = "自动同步语音词库",
+            IsCheckable = true,
+            IsChecked = _settings.SpeechAutoDictSync,
+        };
+        _dictAutoToggle.Click += (_, _) => ToggleDictAutoSync();
+        menu.Items.Add(_dictAutoToggle);
+
+        _dictPendingItem = NewMenuItem("待确认新词", OpenPendingWords);
+        _dictPendingItem.IsEnabled = false;
+        menu.Items.Add(_dictPendingItem);
+
+        menu.Items.Add(new Separator());
 
         _autoStartToggle = new MenuItem
         {
@@ -401,12 +453,20 @@ public partial class App : Application
         if (string.Equals(_settings.SpeechLocalAsr, "off", StringComparison.OrdinalIgnoreCase))
         {
             localAsr = NullStreamingAsr.Instance;
+            _localSherpa = null;
         }
         else
         {
-            var sherpa = new SherpaStreamingAsr();
+            // 从 MoIME 个人词库生成热词表。没有热词时 Build 返回 null，
+            // 识别器保持原来的 greedy_search；有热词则用 modified_beam_search。
+            var hotwords = HotwordList.Build();
+            var sherpa = new SherpaStreamingAsr(hotwords);
+            _localSherpa = sherpa;
             _ = sherpa.WarmUpAsync();
             localAsr = sherpa;
+            Log.Info("语音热词：" + (hotwords is null
+                ? "无（greedy_search）"
+                : "已加载 " + hotwords));
         }
 
         var speech = new SpeechInput(
@@ -449,6 +509,7 @@ public partial class App : Application
         }
 
         _speech = null;
+        _localSherpa = null;
     }
 
     /// <summary>启动自检：本地模型与云端 Key 是否就位。**只记有无，绝不记 Key 原文**。</summary>
@@ -482,6 +543,214 @@ public partial class App : Application
             "按住 " + _settings.SpeechHotKey + " 说话，松开后识别结果写入当前输入框。");
     }
 
+    // ── 语音词库同步 ─────────────────────────────────────
+    //
+    // 五件事：定时检查（新短语才跑）、托盘立即同步、托盘显示上次结果、
+    // 撤销上一次、同步后把新词库重新生成热词表喂给本地识别。
+    // 真正的词库合并/锁/原子写在 mo_dict_sync.exe（见 src/userdict/store.cpp）。
+
+    private void StartDictSync()
+    {
+        _dictSyncTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMinutes(5),
+        };
+        _dictSyncTimer.Tick -= OnDictSyncTick;
+        _dictSyncTimer.Tick += OnDictSyncTick;
+        _dictSyncTimer.Start();
+
+        if (_dictSyncNow is not null)
+        {
+            _dictSyncNow.IsEnabled = VoiceDictSync.FindHelper() is not null;
+        }
+
+        _ = RefreshDictStatusAsync();
+        _ = MaybeSyncVoiceDictAsync(automatic: true);
+    }
+
+    private void OnDictSyncTick(object? sender, EventArgs e)
+    {
+        _ = MaybeSyncVoiceDictAsync(automatic: true);
+    }
+
+    /// <summary>
+    /// 同步一次语音短语到个人词库。automatic=true 时先看 NeedsSync（新短语是否比
+    /// 状态文件新），避免每 5 分钟白起一次进程、白加载 40 万词库。
+    /// </summary>
+    private async Task MaybeSyncVoiceDictAsync(bool automatic)
+    {
+        if (_dictSyncRunning) return;
+        if (automatic && !_settings.SpeechAutoDictSync) return;
+        if (automatic && !VoiceDictSync.NeedsSync()) return;
+
+        _dictSyncRunning = true;
+        try
+        {
+            var r = await VoiceDictSync.SyncAsync();
+            if (!r.Ok)
+            {
+                Log.Warn("语音词库同步失败：" + (r.Error ?? "未知错误"));
+                if (!automatic)
+                {
+                    _tray?.ShowBalloon("语音词库同步失败", r.Error ?? "未知错误", warning: true);
+                }
+                return;
+            }
+
+            Log.Info("语音词库同步：短语 " + r.Phrases + "，新增 " + r.Added + "，加权 "
+                     + r.Updated + "，跳过 " + r.Skipped + (automatic ? "（自动）" : "（手动）"));
+
+            if (r.Changed)
+            {
+                RefreshVoiceHotwords();
+                if (!automatic)
+                {
+                    _tray?.ShowBalloon("语音词库已同步",
+                        "新增 " + r.Added + " 个词，加权 " + r.Updated + " 个；重复同步不会重复加权。");
+                }
+            }
+            await RefreshDictStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("语音词库同步异常：" + ex.GetType().Name + "：" + ex.Message);
+        }
+        finally
+        {
+            _dictSyncRunning = false;
+        }
+    }
+
+    private async Task UndoVoiceDictAsync()
+    {
+        if (_dictSyncRunning) return;
+        _dictSyncRunning = true;
+        try
+        {
+            var r = await VoiceDictSync.UndoAsync();
+            if (!r.Ok)
+            {
+                Log.Warn("撤销语音词库失败：" + (r.Error ?? "未知错误"));
+                _tray?.ShowBalloon("撤销失败", r.Error ?? "没有可撤销的同步", warning: true);
+                return;
+            }
+
+            Log.Info("已撤销上一次语音词库同步");
+            RefreshVoiceHotwords();
+            await RefreshDictStatusAsync();
+            _tray?.ShowBalloon("已撤销", "user.mo 已恢复到上一次语音同步前的状态。");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("撤销语音词库异常：" + ex.GetType().Name + "：" + ex.Message);
+        }
+        finally
+        {
+            _dictSyncRunning = false;
+        }
+    }
+
+    /// <summary>词库变化后重新生成热词表，并告诉本地识别器下一轮换新热词。</summary>
+    private void RefreshVoiceHotwords()
+    {
+        var hotwords = HotwordList.Build();
+        _localSherpa?.SetHotwords(hotwords);
+        Log.Info("语音热词已刷新：" + (hotwords is null ? "无（greedy_search）" : hotwords));
+    }
+
+    private async Task RefreshDictStatusAsync()
+    {
+        var st = await VoiceDictSync.StatusAsync();
+        var pending = VoiceDictSync.PendingCount();
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_dictSyncStatus is null) return;
+
+            if (_dictPendingItem is not null)
+            {
+                _dictPendingItem.IsEnabled = pending > 0;
+                _dictPendingItem.Header = pending > 0 ? "待确认新词 " + pending + " 个" : "待确认新词（无）";
+            }
+
+            if (!st.Ok)
+            {
+                _dictSyncStatus.Header = "语音词库：同步工具不可用";
+                if (_dictUndo is not null) _dictUndo.IsEnabled = false;
+                return;
+            }
+
+            if (string.IsNullOrEmpty(st.LastSync))
+            {
+                _dictSyncStatus.Header = "语音词库：尚未同步";
+            }
+            else
+            {
+                var when = st.LastSync.Length >= 16
+                    ? st.LastSync[..16].Replace('T', ' ')
+                    : st.LastSync;
+                _dictSyncStatus.Header = "语音词库：" + when + " · " + CompactResult(st.LastResult);
+            }
+            if (_dictUndo is not null) _dictUndo.IsEnabled = st.Undo;
+            if (_dictSyncNow is not null) _dictSyncNow.IsEnabled = VoiceDictSync.FindHelper() is not null;
+        }));
+    }
+
+    private void ToggleDictAutoSync()
+    {
+        _settings.SpeechAutoDictSync = !_settings.SpeechAutoDictSync;
+        if (!YySettingsStore.Save(_settings))
+        {
+            Log.Warn("设置保存失败（SpeechAutoDictSync=" + _settings.SpeechAutoDictSync + "）");
+        }
+
+        if (_dictAutoToggle is not null)
+        {
+            _dictAutoToggle.IsChecked = _settings.SpeechAutoDictSync;
+        }
+
+        Log.Info("自动同步语音词库已" + (_settings.SpeechAutoDictSync ? "开启" : "关闭")
+                 + "（托盘菜单；手动同步仍可用）");
+
+        if (_settings.SpeechAutoDictSync)
+        {
+            _ = MaybeSyncVoiceDictAsync(automatic: true);
+        }
+    }
+
+    private void OpenPendingWords()
+    {
+        var path = VoiceDictSync.PendingPath;
+        if (!File.Exists(path))
+        {
+            _tray?.ShowBalloon("待确认新词", "当前没有待确认的新词。");
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("打开待确认新词失败：" + ex.GetType().Name + "：" + ex.Message);
+            _tray?.ShowBalloon("打开失败", "待确认新词：" + path, warning: true);
+        }
+    }
+
+    private static string CompactResult(string result)
+    {
+        if (string.IsNullOrEmpty(result)) return "已同步";
+        var add = "0";
+        var upd = "0";
+        foreach (var part in result.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = part.Split('=', 2);
+            if (kv.Length != 2) continue;
+            if (kv[0] == "add") add = kv[1];
+            else if (kv[0] == "update") upd = kv[1];
+        }
+        return "新增 " + add + " / 加权 " + upd;
+    }
+
     // ── 转发 / 退出 ──────────────────────────────────────
 
     /// <summary>
@@ -511,6 +780,12 @@ public partial class App : Application
     /// <summary>释放语音 / 托盘 / 浮层 / 单实例。幂等：托盘菜单与 OnExit 都会走一遍。</summary>
     private void Cleanup()
     {
+        if (_dictSyncTimer is not null)
+        {
+            _dictSyncTimer.Stop();
+            _dictSyncTimer = null;
+        }
+
         TeardownSpeech();
 
         if (_tray is not null)

@@ -24,6 +24,7 @@ public sealed class YySettingsTests
         Assert.True(s.SpeechEchoCancellation, "默认开回声消除 + 噪声抑制");
         Assert.True(s.SpeechVoiceGate, "默认开语音活动门，底噪不送识别");
         Assert.True(s.SpeechOverlay, "默认显示浮层（按住说话时在光标旁弹出）");
+        Assert.True(s.SpeechAutoDictSync, "默认自动同步语音词库（可在托盘关闭，手动同步仍可用）");
         Assert.False(s.AutoStart, "自启默认关，由用户自己开");
         Assert.Equal("", s.SpeechAppId, "留空 = 自动取 /v2/apps 里的第一个应用");
     }

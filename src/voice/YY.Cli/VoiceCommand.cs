@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using YY.Core.Config;
 using YY.Core.Diagnostics;
+using YY.Core.Speech;
 using YY.Interop;
 using YY.Speech.Local;
 
@@ -117,7 +118,7 @@ internal static class VoiceCommand
         // 发给宿主画声音波浪。没有模型 / --no-preview 时，行为与以前完全一致。
         var modelDir = ModelLocator.Find();
         var preview = opt.Preview && modelDir is not null
-            ? new SherpaStreamingAsr()
+            ? new SherpaStreamingAsr(HotwordList.Build())
             : null;
 
         using var previewGuard = (IDisposable?)preview;

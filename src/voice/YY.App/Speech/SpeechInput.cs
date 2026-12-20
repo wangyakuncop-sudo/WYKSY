@@ -727,6 +727,9 @@ public sealed class SpeechInput : IDisposable
 
         if (_localAsr is not null)
         {
+            // 热词表可能刚被同步工具/托盘更新；先让实现决定是否重载，
+            // 再开始新一轮。重载只在两轮之间发生，不会动正在解码的流。
+            _localAsr.RefreshConfiguration();
             _localAsr.Reset();
 
             // 模型懒加载：第一次按键时后台开始加载，不阻塞录音
@@ -1236,7 +1239,7 @@ public sealed class SpeechInput : IDisposable
                     Log.Info("语音：预览已替换为定稿（UIA 整值，" + text.Length + " 字，" + source + "）");
                     LogLatency(source, "preview-uia");
                     // 写入成功才算「说成了」——词库只收真正落进输入框的文本
-                    PhraseSink.RecordConfirmed(text);
+                    PhraseSink.RecordConfirmed(text, TargetPid);
                     _ = _uiDispatcher.BeginInvoke(new Action(() => _ui.Finish(text, false)));
                     Status?.Invoke("识别完成：" + source + "（已写入前台应用）");
                     return text;
@@ -1257,7 +1260,7 @@ public sealed class SpeechInput : IDisposable
                 {
                     Log.Info("语音：预览已原地替换为定稿（" + text.Length + " 字，" + source + "）");
                     LogLatency(source, "preview-replace");
-                    PhraseSink.RecordConfirmed(text);
+                    PhraseSink.RecordConfirmed(text, TargetPid);
                     _ = _uiDispatcher.BeginInvoke(new Action(() => _ui.Finish(text, false)));
                     Status?.Invoke("识别完成：" + source + "（已写入前台应用）");
                     return text;
@@ -1284,7 +1287,7 @@ public sealed class SpeechInput : IDisposable
             {
                 Log.Info("语音：降级写入成功（" + method + "）");
                 LogLatency(source, method);
-                PhraseSink.RecordConfirmed(text);
+                PhraseSink.RecordConfirmed(text, TargetPid);
                 Show(text, isError: false);
                 Status?.Invoke("识别完成：" + source + "（" + method + "）");
                 return text;
