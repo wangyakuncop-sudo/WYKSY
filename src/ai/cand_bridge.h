@@ -20,6 +20,10 @@
 
 namespace mo::ai {
 
+// 最终对外展示的候选上限。AI 只对少数候选打分，不能把其余候选吞掉；
+// 引擎池仍可以更大，但 TSF/CLI 最终最多展示这么多。
+inline constexpr std::size_t kVisibleCandidateLimit = 100;
+
 // 上下文：SRF 业务层要「本会话上屏过什么」来判上文一致性。
 // 为空也能跑，只是少了「刚才打了 X，现在更可能接 Y」那一层。
 struct RerankCtx {
@@ -31,11 +35,11 @@ struct RerankCtx {
     std::string host_context;
 };
 
-// 用 SRF 业务层重排候选。返回的 vector 可能比输入短（业务层会砍掉
-// scan_limit 之后的低分候选），也可能保序不变（业务层判断不需要动）。
+// 用 SRF 业务层重排候选：AI 只调整少数候选的顺序，其余候选按引擎原顺序
+// 接在后面，最终最多保留 kVisibleCandidateLimit 个。
 //
-// **不接模型。** MoBackend 传 nullptr，业务层自动退化成纯统计排序 ——
-// 那部分不依赖推理引擎，立即生效。模型推理留到延迟验证过再开。
+// 模型可用时会把打分结果混入排序；无模型或关闭重排时退回引擎原顺序，
+// 但候选池不会被缩成「只有模型看过的那几个」。
 std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candidate> & in,
                                                  const std::string & input,
                                                  const RerankCtx & ctx);

@@ -1,6 +1,7 @@
 // AI 重排接入的自测：验证 MoHost/MoBackend 能驱动 SRF 的业务层。
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -185,6 +186,49 @@ static void test_top_coverage_guard() {
     CHECK(out.front().text == "另一个整句");
 }
 
+// 回归：AI 重排只给前 10 个候选打分，不能把整个候选池缩成 10 个。
+static std::string cjk_char(unsigned cp) {
+    std::string s;
+    s.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
+    s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    return s;
+}
+
+static void test_rerank_keeps_candidate_pool() {
+    _putenv_s("MO_NO_RERANK", "0");
+    _putenv_s("MO_RERANK", "1");
+    _putenv_s("MO_MODEL_PATH", "C:\\__mo_missing_model__\\nope.gguf");
+    _putenv_s("MO_VOCAB_PATH", "C:\\__mo_missing_model__\\nope.txt");
+
+    auto build = [](size_t n) {
+        std::vector<engine::Candidate> v;
+        v.reserve(n);
+        for (size_t i = 0; i < n; i++) {
+            engine::Candidate c;
+            c.text = cjk_char(0x4E00u + static_cast<unsigned>(i) * 2)
+                   + cjk_char(0x4E00u + static_cast<unsigned>(i) * 2 + 1);
+            c.preedit = "ci ku";
+            c.start = 0;
+            c.len = 2;
+            c.consume = 2;
+            c.score = 1000.0 - static_cast<double>(i) * 0.01;
+            v.push_back(c);
+        }
+        return v;
+    };
+
+    ai::RerankCtx ctx;
+    ctx.user_dir = ".";
+    auto small = build(12);
+    auto kept = ai::rerank_candidates(small, "ciku", ctx);
+    CHECK(kept.size() == small.size());
+
+    auto large = build(150);
+    auto capped = ai::rerank_candidates(large, "ciku", ctx);
+    CHECK(capped.size() == ai::kVisibleCandidateLimit);
+}
+
 int main() {
     test_config();
     test_host_basics();
@@ -193,6 +237,7 @@ int main() {
     test_host_query();
     test_context();
     test_top_coverage_guard();
+    test_rerank_keeps_candidate_pool();
     std::printf("\n%d 项检查, %d 项失败\n", g_check, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

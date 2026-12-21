@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
+#include <unordered_set>
 
 #include "tsf/settings.h"
 
@@ -23,6 +24,14 @@ namespace mo::ai {
 #endif
 
 namespace {
+
+// 模型只对前 10 个候选打分。其余候选不丢，按引擎原顺序接在后面。
+constexpr size_t kRerankScoreBudget = 10;
+
+std::vector<engine::Candidate> limited_candidates(const std::vector<engine::Candidate> & in) {
+    if (in.size() <= kVisibleCandidateLimit) return in;
+    return std::vector<engine::Candidate>(in.begin(), in.begin() + kVisibleCandidateLimit);
+}
 
 // 候选 → SRF Cand。src 记原下标，业务层可能新造候选（src = -1），
 // 也可能只改注释（shadow），回来时要靠它找回原来的 score/consume。
@@ -119,7 +128,7 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
                                                  const RerankCtx & ctx) {
     // 少于两个候选没有排序可言。打字时每键都走这条路，这里省下的
     // 一次构造 + 一次 filter 初始化是实打实的。
-    if (in.size() < 2) return in;
+    if (in.size() < 2) return limited_candidates(in);
 
     // AI 重排默认开启。
     //
@@ -129,7 +138,7 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     //
     // 开关优先级：MO_NO_RERANK=1（强制关，调试用） > MO_RERANK=1（强制开）
     // > settings.ini 的 ai_rerank > 默认开。
-    if (!rerank_enabled()) return in;
+    if (!rerank_enabled()) return limited_candidates(in);
 
     Session s;
     s.input = input;
@@ -261,7 +270,8 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     const auto t0 = std::chrono::steady_clock::now();
     std::string used_ctx;   // 业务层实际用的上文（调试用）
     std::vector<suzu::logic::Cand> ranked =
-        rerank(host, st, model_ok ? &backend : nullptr, balanced(to_logic(in, input), 10),
+        rerank(host, st, model_ok ? &backend : nullptr,
+               balanced(to_logic(in, input), kRerankScoreBudget),
                std::getenv("MO_TRACE_RERANK") ? &used_ctx : nullptr);
     if (std::getenv("MO_TRACE_RERANK")) {
         std::fprintf(stderr, "[ctx] host_len=%zu used_len=%zu used='%.60s'\n",
@@ -274,15 +284,19 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
     // Candidate（没有 score/consume），收了反而会让候选窗出现
     // 点不出字的项。只保留能映射回原候选的。
     std::vector<engine::Candidate> out;
-    out.reserve(ranked.size());
+    out.reserve(kVisibleCandidateLimit);
+    std::unordered_set<std::string> top_seen;
     for (const auto & c : ranked) {
         if (c.src < 0 || static_cast<size_t>(c.src) >= in.size()) continue;
-        out.push_back(in[static_cast<size_t>(c.src)]);
+        const engine::Candidate & picked = in[static_cast<size_t>(c.src)];
+        if (!top_seen.insert(picked.text).second) continue;
+        out.push_back(picked);
+        if (out.size() >= kVisibleCandidateLimit) break;
     }
 
     // 一个都没映射回来 = 业务层把候选全砍了，这不该发生；
     // 真发生了就退回原顺序，宁可排序差也不能没候选。
-    if (out.empty()) return in;
+    if (out.empty()) return limited_candidates(in);
 
     // 安全阀：没打过分的不许挤掉打过分的。
     //
@@ -328,6 +342,19 @@ std::vector<engine::Candidate> rerank_candidates(const std::vector<engine::Candi
                     break;
                 }
             }
+        }
+    }
+
+    // 模型只看了前 10 个候选；其余候选按引擎原顺序补回。
+    // 没有这一步，AI 一开就会把候选池从 200 缩成 10 个 —— 用户翻页
+    // 找生僻词时只能看到模型打分的那几个，等于白做了 200 的候选池。
+    {
+        std::unordered_set<std::string> seen;
+        for (const auto & c : out) seen.insert(c.text);
+        for (const auto & c : in) {
+            if (out.size() >= kVisibleCandidateLimit) break;
+            if (!seen.insert(c.text).second) continue;
+            out.push_back(c);
         }
     }
 

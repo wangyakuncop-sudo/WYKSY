@@ -3,8 +3,9 @@
 Windows 中文输入法 + 全局语音输入，两者合二为一。
 **语音说的词自动进输入法的个人词库** —— 说过的词，打字更靠前。
 
-> **当前状态（2026-12-21）**：当前安装版本为 v11；输入法、语音输入、双向词库联动、
-> 热词刷新与本地识别均已跑通。测试共 **780 项全绿**（C++ 679 + Python 10 + C# 91）。
+> **当前状态（2026-12-22）**：当前安装版本为 v12；输入法、语音输入、双向词库联动、
+> 热词刷新与本地识别均已跑通，候选池上限恢复为 100。测试共 **782 项全绿**
+>（C++ 681 + Python 10 + C# 91）。
 
 ## 先看哪里
 
@@ -104,7 +105,7 @@ third_party/
 models/
   yumai/        AI 重排模型（yumai.gguf + yumai.vocab.txt；权重来自 Suzu-UER6-PG200）
 data/           词库源数据（mo.mo / word.mo / *.tsv）
-tests/          输入法 C++ 测试（679 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（91 项）
+tests/          输入法 C++ 测试（681 项）+ 工具脚本测试（10 项）+ 语音 C# 测试（91 项）
 tools/          mo_cli / mo_reg / build_dict / mo_dict_sync / voice_to_dict.py / mine_usage.py 等
 reference/      WI TSF 文本服务的只读参考（不构建、不注册）
 docs/           STATUS / ARCHITECTURE / INSTALL / 个人词库与使用记录（含全部踩坑）
@@ -120,7 +121,7 @@ THIRD_PARTY_NOTICES.md   第三方组件、词库与模型来源/许可说明
 | `build.py` | 输入法一键构建：编译、DLL 新鲜度校验、测试、生成 `install_vN.bat` |
 | `build.cmd` | 调用本机 .NET SDK：`build.cmd build/run ...`（YY 与 C# 测试） |
 | `publish.cmd` | 发布 YY 到 `dist/` |
-| `install_v11.bat` | 当前版本的注册脚本；每次 `build.py` 会生成对应的 `install_vN.bat` |
+| `install_v12.bat` | 当前版本的注册脚本；每次 `build.py` 会生成对应的 `install_vN.bat` |
 | `check_lock.ps1` | 检查 DLL 是否被占用并列出持有进程：`-Dll <路径>` |
 | `reload_ime.ps1` | 列出已加载 `mo_ime*.dll` 的进程；`-RestartHosts` 重启输入法宿主 |
 | `emergency-fix.bat` | 紧急注销输入法，系统异常时先止损 |
@@ -133,7 +134,7 @@ THIRD_PARTY_NOTICES.md   第三方组件、词库与模型来源/许可说明
 ## 构建
 
 ```bat
-python build.py                    :: 输入法（Release，CMake + Ninja + MSVC），689 项测试（C++ 679 + 脚本 10）
+python build.py                    :: 输入法（Release，CMake + Ninja + MSVC），691 项测试（C++ 681 + 脚本 10）
 build.cmd build YY.sln -c Release  :: 语音（.NET 10）
 build.cmd run --project tests\YY.Core.Tests -c Release   :: 语音 91 项测试
 ```
@@ -153,13 +154,13 @@ build.cmd run --project tests\YY.Core.Tests -c Release   :: 语音 91 项测试
 | `mo_key_safety` | 149 | 按键安全阀 / Test-Down 一致 / 小键盘 / 预编辑不缩水 |
 | `mo_test` | 73 | 词库加载 / 拼音切分 |
 | `mo_candwin_test` | 22 | 候选窗离屏渲染 |
-| `mo_ai_test` | 19 | AI 重排（含覆盖度安全阀回归） |
+| `mo_ai_test` | 21 | AI 重排（含覆盖度安全阀、候选池保留回归） |
 | `mo_lang_bar_test` | 12 | 语言栏 |
 | 工具脚本 | 10 | flags 保留 / 幂等 / 损坏保护 / --since / 同步撤销 / 事务恢复 / 待确认新词 / 手工加词 |
 | `YY.Core.Tests` | 91 | VAD / ASR 协议 / 文本拼接 / WAV / 设置 / 热词表 / 架构约束 |
 
 > `tests/data/regression.tsv` 已在 v10 重建（95 条高频词基线），回归集恢复运行；
-> 输入法实际跑到的检查项为 689 项（C++ 679 + Python 10）；另有语音 C# 91 项，见上表。
+> 输入法实际跑到的检查项为 691 项（C++ 681 + Python 10）；另有语音 C# 91 项，见上表。
 
 ## 数据目录（**没改名**）
 
@@ -188,6 +189,8 @@ v10 把前缀树节点的 `unordered_map` 子节点改成**按音节排序的 ve
 - 模型随项目放在 `models/yumai/`（`yumai.gguf` + `yumai.vocab.txt`，权重来自 Suzu-UER6-PG200 的再分发）；无模型时自动退回纯引擎排序。
 - 默认读取 TSF 同进程的光标上文，读不到时回退 UIA / 本次上屏历史。
 - 覆盖度安全阀：模型不能把只覆盖末音节的单字提到完整整句候选前面（`guard_top_coverage`）。
+- 候选池保留：模型只对前 10 个候选打分并调整顺序，其余候选按引擎原顺序接在后面；
+  最终最多展示 **100 个**（`kVisibleCandidateLimit`），不会因为 AI 开启只剩 10 个。
 - 想关闭：在 `%APPDATA%\MoIME\settings.ini` 写 `ai_rerank = 0`；调试可用 `MO_NO_RERANK=1` 强制关（优先级最高）。
 
 ## 已知尚未做的（可选）

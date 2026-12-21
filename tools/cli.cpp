@@ -347,6 +347,10 @@ void show_candidates(const std::string &in, Lexicon &lex, int page, int page_siz
         rctx.host_context = g_host_context;
         cands = mo::ai::rerank_candidates(cands, cand_input, rctx);
     }
+    // 与真机同一条展示上限：AI 关闭时也不能把 200 的池全倒出来。
+    if (cands.size() > mo::ai::kVisibleCandidateLimit) {
+        cands.resize(mo::ai::kVisibleCandidateLimit);
+    }
 
     if (cands.empty()) {
         std::printf("  无候选\n\n");

@@ -1490,6 +1490,10 @@ void TextService::update_candidates() {
     //
     // 放到 200 的代价：候选窗只在当前页渲染（page_size=9），
     // 列表长一点只是多占内存，排版开销不变。
+    //
+    // 注意这里只是引擎候选池；AI 重排只对前 10 个打分，其余候选由
+    // cand_bridge 按原顺序接回，最终 TSF 展示统一截到 100 个
+    //（kVisibleCandidateLimit，含触发词/符号候选）。
     constexpr int kMaxCands = 200;
     if (syl_count >= 2) cands_ = generate_sentence(*lex_, cand_input, kMaxCands);
     else cands_ = generate(*lex_, cand_input, kMaxCands);
@@ -1591,6 +1595,10 @@ void TextService::update_candidates() {
         if (!special.empty()) {
             cands_.insert(cands_.begin(), special.begin(), special.end());
         }
+    }
+    // 最终展示上限：触发词/符号候选也占名额，统一截到 100。
+    if (cands_.size() > mo::ai::kVisibleCandidateLimit) {
+        cands_.resize(mo::ai::kVisibleCandidateLimit);
     }
     // 诊断：候选为空时记下 input 和词库状态，否则无从定位。
     // 打音节数而不是 segs.size() —— segs.size() 是「切法数量」，
